@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -950,6 +951,47 @@ def helper_main(argv):
             path = save_touchpad_xorg()
             print("OK\t" + path)
             return 0
+        if action == "--install-archive":
+            archive = payload
+            tmpdir = tempfile.mkdtemp(prefix="arch-")
+            with tarfile.open(archive) as handle:
+                try:
+                    handle.extractall(tmpdir, filter="data")
+                except TypeError:
+                    handle.extractall(tmpdir)
+            debs = []
+            for root, _, files in os.walk(tmpdir):
+                for name in files:
+                    if name.endswith(".deb"):
+                        debs.append(os.path.join(root, name))
+            if not debs:
+                raise RuntimeError("в архиве не найдено .deb-пакетов")
+            install_deb_paths(sorted(debs))
+            print("OK\t%d" % len(debs))
+            return 0
+        if action == "--install-csp-archive":
+            archive = payload
+            tmpdir = tempfile.mkdtemp(prefix="csp-")
+            with tarfile.open(archive) as handle:
+                try:
+                    handle.extractall(tmpdir, filter="data")
+                except TypeError:
+                    handle.extractall(tmpdir)
+            debs = []
+            for root, _, files in os.walk(tmpdir):
+                for name in files:
+                    if name.endswith(".deb"):
+                        debs.append(os.path.join(root, name))
+            wanted = [path for path in debs
+                      if os.path.basename(path).startswith(
+                          ("lsb-cprocsp-base", "lsb-cprocsp-rdr-",
+                           "lsb-cprocsp-pkcs11", "cprocsp-rdr-",
+                           "cprocsp-curl", "cprocsp-certprop"))]
+            if not wanted:
+                raise RuntimeError("в архиве не найдены пакеты КриптоПро")
+            install_deb_paths(sorted(wanted))
+            print("OK\t%d" % len(wanted))
+            return 0
         if action == "--install-rutoken":
             install_rutoken_library()
             print("OK\trutoken")
@@ -1594,13 +1636,21 @@ def gui_main():
     csp_buttons.pack(fill="x")
 
     def install_csp():
-        paths = filedialog.askopenfilenames(title="Выберите пакеты КриптоПро (.deb)")
-        if paths:
-            run_in_thread(
-                "Установка КриптоПро…",
-                lambda: privileged(["--apt-install", "|".join(paths)]),
-                lambda result: (handle_result(result, "КриптоПро установлен",
-                                              equip_status), refresh_equip()))
+        path = filedialog.askopenfilename(
+            title="Выберите архив linux-amd64_deb.tgz или .deb КриптоПро",
+            filetypes=[("Архив или пакет", "*.tgz *.tar.gz *.deb"),
+                       ("Все файлы", "*")])
+        if not path:
+            return
+        if path.lower().endswith(".deb"):
+            command = ["--apt-install", path]
+        else:
+            command = ["--install-csp-archive", path]
+        run_in_thread(
+            "Установка КриптоПро…",
+            lambda: privileged(command),
+            lambda result: (handle_result(result, "КриптоПро установлен",
+                                          equip_status), refresh_equip()))
 
     def check_readers():
         def work():
@@ -1615,7 +1665,7 @@ def gui_main():
 
         run_in_thread("Проверка считывателей…", work, done)
 
-    ttk.Button(csp_buttons, text="Установить пакеты КриптоПро…",
+    ttk.Button(csp_buttons, text="Установить КриптоПро (архив .tgz)…",
                command=install_csp).pack(side="left")
     ttk.Button(csp_buttons, text="Проверить считыватели",
                command=check_readers).pack(side="left", padx=6)
@@ -1626,14 +1676,21 @@ def gui_main():
     gia_buttons.pack(fill="x")
 
     def install_gia():
-        path = filedialog.askopenfilename(title="Выберите пакет АРМ ГИА-11 (.deb)",
-                                          filetypes=[("Пакет Debian", "*.deb")])
-        if path:
-            run_in_thread(
-                "Установка АРМ ГИА-11…",
-                lambda: privileged(["--apt-install", path]),
-                lambda result: (handle_result(result, "АРМ ГИА-11 установлен",
-                                              equip_status), refresh_equip()))
+        path = filedialog.askopenfilename(
+            title="Выберите пакет или архив АРМ ГИА-11 (.deb / .tgz)",
+            filetypes=[("Пакет или архив", "*.deb *.tgz *.tar.gz"),
+                       ("Все файлы", "*")])
+        if not path:
+            return
+        if path.lower().endswith(".deb"):
+            command = ["--apt-install", path]
+        else:
+            command = ["--install-archive", path]
+        run_in_thread(
+            "Установка АРМ ГИА-11…",
+            lambda: privileged(command),
+            lambda result: (handle_result(result, "АРМ ГИА-11 установлен",
+                                          equip_status), refresh_equip()))
 
     def launch_gia():
         try:
@@ -1642,7 +1699,7 @@ def gui_main():
         except FileNotFoundError:
             messagebox.showerror(APP_TITLE, "АРМ ГИА-11 не установлен.")
 
-    ttk.Button(gia_buttons, text="Установить АРМ ГИА…",
+    ttk.Button(gia_buttons, text="Установить АРМ ГИА (.deb/.tgz)…",
                command=install_gia).pack(side="left")
     ttk.Button(gia_buttons, text="Запустить АРМ ГИА",
                command=launch_gia).pack(side="left", padx=6)
@@ -3043,7 +3100,7 @@ def main():
                             "--apt-install", "--panasonic-install",
                             "--install-pantum", "--install-panasonic", "--install-xerox",
                             "--touchpad-persist", "--apt-online", "--fix-dpkg", "--fix-repos",
-                            "--fix-polkit", "--fix-timepolkit", "--fix-token", "--install-rutoken",
+                            "--fix-polkit", "--fix-timepolkit", "--fix-token", "--install-rutoken", "--install-archive", "--install-csp-archive",
                             "--wifi-connect",
                             "--env-proxy", "--env-proxy-off", "--cert-system",
                             "--nss-tools"):
