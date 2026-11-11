@@ -949,6 +949,10 @@ def helper_main(argv):
             path = save_touchpad_xorg()
             print("OK\t" + path)
             return 0
+        if action == "--fix-token":
+            fix_token_service()
+            print("OK\tpcscd")
+            return 0
         if action == "--fix-timepolkit":
             user = os.environ.get("SUDO_USER") or ""
             uid = os.environ.get("PKEXEC_UID")
@@ -1488,6 +1492,37 @@ def gui_main():
                command=check_scanners).pack(side="left")
     ttk.Button(scan_buttons2, text="Настройка принтеров",
                command=printer_settings).pack(side="left", padx=6)
+
+    token_frame = ttk.LabelFrame(content, text="Токен (Рутокен / JaCarta)", padding=8)
+    token_frame.pack(fill="x", pady=(6, 0))
+    token_info = tk.Text(token_frame, height=4, wrap="word", font=("Monospace", 9),
+                         state="disabled", background="#f7f7f7")
+    token_info.pack(fill="x", pady=(0, 0))
+    token_status = status_label(token_frame)
+    token_status.pack(anchor="w", pady=(4, 0))
+
+    def refresh_token():
+        token_info.configure(state="normal")
+        token_info.delete("1.0", "end")
+        token_info.insert("end", token_status_text())
+        token_info.configure(state="disabled")
+
+    root.after(700, refresh_token)
+
+    def fix_token():
+        run_in_thread(
+            "Перезапуск службы смарт-карт…",
+            lambda: privileged(["--fix-token"]),
+            lambda result: (handle_result(result, "Служба pcscd перезапущена",
+                                          token_status),
+                            refresh_token()))
+
+    token_buttons = ttk.Frame(token_frame)
+    token_buttons.pack(fill="x", pady=(6, 0))
+    ttk.Button(token_buttons, text="Проверить токен",
+               command=refresh_token).pack(side="left")
+    ttk.Button(token_buttons, text="Перезапустить pcscd",
+               command=fix_token).pack(side="left", padx=8)
 
     online_frame = ttk.LabelFrame(content, text="Загрузка драйверов из интернета",
                                    padding=8)
@@ -2699,6 +2734,44 @@ def install_polkit_rule(user):
     return path
 
 
+def token_status_text():
+    lines = []
+    active = run(["systemctl", "is-active", "pcscd"]).stdout.strip()
+    lines.append("Служба pcscd: " + (active or "неизвестно"))
+    readers = 0
+    cards = 0
+    result = run(["opensc-tool", "-l"], timeout=20)
+    for line in result.stdout.splitlines():
+        stripped = line.strip()
+        if stripped and stripped[0].isdigit():
+            readers += 1
+            if "Yes" in stripped:
+                cards += 1
+    lines.append("Считывателей: %d, карт в них: %d" % (readers, cards))
+    usb = []
+    for line in run(["lsusb"], timeout=20).stdout.splitlines():
+        lower = line.lower()
+        if any(word in lower for word in ("rutoken", "jacarta", "aktiv", "smart")):
+            usb.append(line.split(" ID ", 1)[-1])
+    lines.append("USB-токены: " + (", ".join(usb) if usb else "не найдены"))
+    if readers and not cards:
+        lines.append("Токен вставлен, но карта не читается — перезапустите pcscd.")
+    elif not readers:
+        lines.append("Считыватель не обнаружен — проверьте USB-порт и токен.")
+    return "\n".join(lines)
+
+
+def fix_token_service():
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+    run(["apt-get", "install", "-y", "pcscd", "pcsc-tools", "opensc"], env=env)
+    run(["systemctl", "enable", "pcscd"])
+    run(["systemctl", "restart", "pcscd"])
+    run(["udevadm", "control", "--reload-rules"])
+    run(["udevadm", "trigger"])
+    time.sleep(1)
+    return True
+
+
 def timedate_status_text():
     def check(action):
         return run(["pkcheck", "--action-id", action,
@@ -2933,7 +3006,7 @@ def main():
                             "--apt-install", "--panasonic-install",
                             "--install-pantum", "--install-panasonic", "--install-xerox",
                             "--touchpad-persist", "--apt-online", "--fix-dpkg", "--fix-repos",
-                            "--fix-polkit", "--fix-timepolkit",
+                            "--fix-polkit", "--fix-timepolkit", "--fix-token",
                             "--wifi-connect",
                             "--env-proxy", "--env-proxy-off", "--cert-system",
                             "--nss-tools"):
