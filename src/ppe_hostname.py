@@ -51,6 +51,7 @@ PANTUM_URL = ("https://www.prink.it/images/FILES/IT/driver/"
               "Pantum-M6200-M6500-M6550-M6600-MS6000-Series-LINUX-Driver-V1-4-0-tar.gz")
 PANAKVS_URL = ("http://bugs.rosalinux.ru/rosa/repo-archive/rosa13/rosa13/"
                "x86_64/non-free/libsane-panakvs-1.7.0-2-rosa13.x86_64.rpm")
+RUTOKEN_URL = ("https://download.rutoken.ru/Rutoken/PKCS11Lib/Current/Linux/x64/librtpkcs11ecp.so")
 DEVCPP_URL = "https://easyastra.ru/store1.8/devcpp.deb"
 FOXIT_URL = "https://easyastra.ru/store1.8/foxitreader.deb"
 LIBJPEG_URL = ("http://archive.ubuntu.com/ubuntu/pool/main/libj/"
@@ -949,6 +950,10 @@ def helper_main(argv):
             path = save_touchpad_xorg()
             print("OK\t" + path)
             return 0
+        if action == "--install-rutoken":
+            install_rutoken_library()
+            print("OK\trutoken")
+            return 0
         if action == "--fix-token":
             fix_token_service()
             print("OK\tpcscd")
@@ -1523,6 +1528,16 @@ def gui_main():
                command=refresh_token).pack(side="left")
     ttk.Button(token_buttons, text="Перезапустить pcscd",
                command=fix_token).pack(side="left", padx=8)
+
+    def install_rutoken():
+        run_in_thread(
+            "Установка библиотеки Рутокен…",
+            lambda: privileged(["--install-rutoken"]),
+            lambda result: (handle_result(result, "Библиотека Рутокен установлена",
+                                          token_status), refresh_token()))
+
+    ttk.Button(token_buttons, text="Установить библиотеку Рутокен",
+               command=install_rutoken).pack(side="left")
 
     online_frame = ttk.LabelFrame(content, text="Загрузка драйверов из интернета",
                                    padding=8)
@@ -2754,11 +2769,33 @@ def token_status_text():
         if any(word in lower for word in ("rutoken", "jacarta", "aktiv", "smart")):
             usb.append(line.split(" ID ", 1)[-1])
     lines.append("USB-токены: " + (", ".join(usb) if usb else "не найдены"))
+    lib = "/usr/lib/librtpkcs11ecp.so"
+    lines.append("Библиотека Рутокен (PKCS#11): " +
+                 ("установлена" if os.path.exists(lib)
+                  else "не установлена — нажмите «Установить библиотеку Рутокен»"))
     if readers and not cards:
         lines.append("Токен вставлен, но карта не читается — перезапустите pcscd.")
     elif not readers:
         lines.append("Считыватель не обнаружен — проверьте USB-порт и токен.")
     return "\n".join(lines)
+
+
+def install_rutoken_library():
+    tmpdir = tempfile.mkdtemp(prefix="rutoken-")
+    path = os.path.join(tmpdir, "librtpkcs11ecp.so")
+    download_file(RUTOKEN_URL, path, timeout=300)
+    for target in ("/usr/lib/librtpkcs11ecp.so",
+                   "/usr/lib/x86_64-linux-gnu/librtpkcs11ecp.so"):
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copy2(path, target)
+        os.chmod(target, 0o644)
+    module_dir = "/usr/share/p11-kit/modules"
+    os.makedirs(module_dir, exist_ok=True)
+    with open(os.path.join(module_dir, "rutoken.module"), "w",
+              encoding="utf-8") as handle:
+        handle.write("module: /usr/lib/librtpkcs11ecp.so\n")
+    run(["systemctl", "restart", "pcscd"])
+    return True
 
 
 def fix_token_service():
@@ -3006,7 +3043,7 @@ def main():
                             "--apt-install", "--panasonic-install",
                             "--install-pantum", "--install-panasonic", "--install-xerox",
                             "--touchpad-persist", "--apt-online", "--fix-dpkg", "--fix-repos",
-                            "--fix-polkit", "--fix-timepolkit", "--fix-token",
+                            "--fix-polkit", "--fix-timepolkit", "--fix-token", "--install-rutoken",
                             "--wifi-connect",
                             "--env-proxy", "--env-proxy-off", "--cert-system",
                             "--nss-tools"):
