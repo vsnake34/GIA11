@@ -1350,7 +1350,7 @@ def gui_main():
     ttk.Label(kege_body, text="Программное обеспечение для КЕГЭ",
               font=("Sans", 12, "bold")).pack(anchor="w")
 
-    kege_info = tk.Text(kege_body, height=12, wrap="word", font=("Monospace", 9),
+    kege_info = tk.Text(kege_body, height=17, wrap="word", font=("Monospace", 9),
                         state="disabled", background="#f7f7f7")
     kege_info.pack(fill="x", pady=(6, 4))
     kege_status = status_label(kege_body)
@@ -1383,6 +1383,66 @@ def gui_main():
     ttk.Button(env_frame, text="Установить среды программирования",
                command=install_env).pack(anchor="w", pady=(6, 0))
 
+    text_frame = ttk.LabelFrame(kege_body, text="Текстовые редакторы", padding=8)
+    text_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(text_frame, text="Kate и Gedit — для работы с текстовыми файлами.",
+              wraplength=780, foreground="#444444").pack(anchor="w")
+
+    def install_text_editors():
+        run_in_thread(
+            "Установка текстовых редакторов…",
+            lambda: privileged(["--apt-online", "kate|gedit"]),
+            lambda result: (handle_result(result, "Текстовые редакторы установлены",
+                                          kege_status), refresh_kege()))
+
+    ttk.Button(text_frame, text="Установить Kate и Gedit",
+               command=install_text_editors).pack(anchor="w", pady=(6, 0))
+
+    graphics_frame = ttk.LabelFrame(kege_body, text="Графические редакторы", padding=8)
+    graphics_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(graphics_frame, text="GIMP, Inkscape, KolourPaint.",
+              wraplength=780, foreground="#444444").pack(anchor="w")
+
+    def install_graphics():
+        run_in_thread(
+            "Установка графических редакторов…",
+            lambda: privileged(["--apt-online", "gimp|inkscape|kolourpaint"]),
+            lambda result: (handle_result(result, "Графические редакторы установлены",
+                                          kege_status), refresh_kege()))
+
+    ttk.Button(graphics_frame, text="Установить GIMP, Inkscape и KolourPaint",
+               command=install_graphics).pack(anchor="w", pady=(6, 0))
+
+    archive_frame = ttk.LabelFrame(kege_body, text="Архиваторы", padding=8)
+    archive_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(archive_frame, text="7-Zip, Ark, zip/unzip.",
+              wraplength=780, foreground="#444444").pack(anchor="w")
+
+    def install_archivers():
+        run_in_thread(
+            "Установка архиваторов…",
+            lambda: privileged(["--apt-online", "p7zip-full|ark|unzip|zip"]),
+            lambda result: (handle_result(result, "Архиваторы установлены",
+                                          kege_status), refresh_kege()))
+
+    ttk.Button(archive_frame, text="Установить 7-Zip, Ark и zip/unzip",
+               command=install_archivers).pack(anchor="w", pady=(6, 0))
+
+    files_frame = ttk.LabelFrame(kege_body, text="Файловые менеджеры", padding=8)
+    files_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(files_frame, text="Nautilus, Caja, Midnight Commander.",
+              wraplength=780, foreground="#444444").pack(anchor="w")
+
+    def install_file_managers():
+        run_in_thread(
+            "Установка файловых менеджеров…",
+            lambda: privileged(["--apt-online", "nautilus|caja|mc"]),
+            lambda result: (handle_result(result, "Файловые менеджеры установлены",
+                                          kege_status), refresh_kege()))
+
+    ttk.Button(files_frame, text="Установить Nautilus, Caja и MC",
+               command=install_file_managers).pack(anchor="w", pady=(6, 0))
+
     office_frame = ttk.LabelFrame(kege_body, text="Офисные программы", padding=8)
     office_frame.pack(fill="x", pady=(6, 0))
     ttk.Label(office_frame,
@@ -1413,9 +1473,10 @@ def gui_main():
 
     def install_pdf():
         run_in_thread(
-            "Установка PDF-просмотрщика…",
-            lambda: privileged(["--apt-online", "okular"]),
-            lambda result: (handle_result(result, "PDF-просмотрщик установлен",
+            "Установка PDF-инструментов…",
+            lambda: privileged(["--apt-online",
+                                "okular|pdfarranger|qpdf|ghostscript|poppler-utils"]),
+            lambda result: (handle_result(result, "PDF-инструменты установлены",
                                           kege_status), refresh_kege()))
 
     ttk.Button(office_frame, text="Установить PDF-просмотрщик (Okular)",
@@ -1962,6 +2023,11 @@ def kege_status_text():
         ("LibreOffice", has("libreoffice") or _pkg_installed("libreoffice")),
         ("R7-Office", has("r7-office") or _pkg_installed("r7-office")),
         ("PDF-просмотрщик", has("foxitreader") or has("okular") or has("evince")),
+        ("Текстовый редактор", has("kate") or has("gedit")),
+        ("Графический редактор", has("gimp") or has("inkscape")),
+        ("Архиватор", has("7z") or has("ark")),
+        ("Файловый менеджер", has("nautilus") or has("caja") or has("mc")),
+        ("PDF-инструменты", has("pdfarranger") or has("qpdf") or has("gs")),
     ]
     for name, present in checks:
         lines.append("%s: %s" % (name, "есть" if present else "нет"))
