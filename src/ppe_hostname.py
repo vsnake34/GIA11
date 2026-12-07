@@ -772,6 +772,20 @@ def helper_main(argv):
             path = save_touchpad_xorg()
             print("OK\t" + path)
             return 0
+        if action == "--fix-dpkg":
+            env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+            commands = [
+                ["dpkg", "--configure", "-a"],
+                ["apt-get", "-f", "install", "-y"],
+                ["apt-get", "install", "-y", "--fix-broken"],
+            ]
+            last = None
+            for command in commands:
+                last = run(command, env=env, timeout=900)
+            if last is not None and last.returncode != 0:
+                raise RuntimeError((last.stderr or last.stdout or "")[-600:])
+            print("OK\tdpkg")
+            return 0
         if action == "--install-pantum":
             sane = write_embedded(PANTUM_SANE_B64, "pantum-sane.deb")
             printer = write_embedded(PANTUM_PRN_B64, "pantum-printer.deb")
@@ -851,6 +865,8 @@ def gui_main():
     notebook.add(tab_equip, text="Оборудование")
     tab_kege = ttk.Frame(notebook, padding=12)
     notebook.add(tab_kege, text="КЕГЭ")
+    tab_fix = ttk.Frame(notebook, padding=12)
+    notebook.add(tab_fix, text="Фикс")
     kege_canvas = tk.Canvas(tab_kege, highlightthickness=0)
     kege_scroll = ttk.Scrollbar(tab_kege, orient="vertical", command=kege_canvas.yview)
     kege_body = ttk.Frame(kege_canvas)
@@ -1219,32 +1235,6 @@ def gui_main():
     ttk.Button(scan_buttons2, text="Настройка принтеров",
                command=printer_settings).pack(side="left", padx=6)
 
-    touch_frame = ttk.LabelFrame(content, text="Тачпад (Гравитон Н15И)", padding=8)
-    touch_frame.pack(fill="x", pady=(6, 0))
-    ttk.Label(touch_frame,
-              text="Исправляет перепутанные кнопки и тапы тачпада ALPS 0911:5288 "
-                   "и сохраняет настройки после перезагрузки.",
-              wraplength=780, foreground="#444444").pack(anchor="w")
-    touch_buttons = ttk.Frame(touch_frame)
-    touch_buttons.pack(fill="x", pady=(6, 0))
-
-    def fix_touchpad():
-        def work():
-            ok, message = apply_touchpad_user()
-            if not ok:
-                raise RuntimeError(message)
-            return privileged(["--touchpad-persist"]), message
-
-        def done(payload):
-            result, message = payload
-            handle_result(result, "Тачпад исправлен (%s), настройки сохранены" % message,
-                          equip_status)
-
-        run_in_thread("Исправление тачпада…", work, done)
-
-    ttk.Button(touch_buttons, text="Исправить тачпад",
-               command=fix_touchpad).pack(side="left")
-
     online_frame = ttk.LabelFrame(content, text="Загрузка драйверов из интернета",
                                    padding=8)
     online_frame.pack(fill="x", pady=(6, 0))
@@ -1432,6 +1422,69 @@ def gui_main():
 
     ttk.Button(kege_body, text="Проверить компоненты",
                command=refresh_kege).pack(anchor="w", pady=(6, 0))
+
+    # ----- вкладка «Фикс»
+    ttk.Label(tab_fix, text="Исправление типовых проблем",
+              font=("Sans", 12, "bold")).pack(anchor="w")
+
+    dpkg_frame = ttk.LabelFrame(tab_fix, text="Пакетный менеджер (dpkg)", padding=8)
+    dpkg_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(dpkg_frame,
+              text="Помогает при ошибках dpkg/apt: прерванная установка, "
+                   "ненастроенные пакеты, зависимости.",
+              wraplength=780, foreground="#444444").pack(anchor="w")
+
+    dpkg_info = tk.Text(dpkg_frame, height=7, wrap="word", font=("Monospace", 9),
+                        state="disabled", background="#f7f7f7")
+    dpkg_info.pack(fill="x", pady=(6, 0))
+    dpkg_status = status_label(dpkg_frame)
+    dpkg_status.pack(anchor="w", pady=(4, 0))
+
+    def refresh_dpkg():
+        dpkg_info.configure(state="normal")
+        dpkg_info.delete("1.0", "end")
+        dpkg_info.insert("end", dpkg_status_text())
+        dpkg_info.configure(state="disabled")
+
+    root.after(800, refresh_dpkg)
+
+    def fix_dpkg():
+        run_in_thread(
+            "Исправление dpkg…",
+            lambda: privileged(["--fix-dpkg"]),
+            lambda result: (handle_result(result, "dpkg исправлен", dpkg_status),
+                            refresh_dpkg()))
+
+    ttk.Button(dpkg_frame, text="Починить dpkg",
+               command=fix_dpkg).pack(anchor="w", pady=(6, 0))
+
+    touch_frame = ttk.LabelFrame(tab_fix, text="Тачпад (Гравитон Н15И)", padding=8)
+    touch_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(touch_frame,
+              text="Исправляет перепутанные кнопки и тапы тачпада ALPS 0911:5288 "
+                   "и сохраняет настройки после перезагрузки.",
+              wraplength=780, foreground="#444444").pack(anchor="w")
+    touch_buttons = ttk.Frame(touch_frame)
+    touch_buttons.pack(fill="x", pady=(6, 0))
+
+    def fix_touchpad():
+        def work():
+            ok, message = apply_touchpad_user()
+            if not ok:
+                raise RuntimeError(message)
+            return privileged(["--touchpad-persist"]), message
+
+        def done(payload):
+            result, message = payload
+            handle_result(result, "Тачпад исправлен (%s), настройки сохранены" % message,
+                          touch_status)
+
+        run_in_thread("Исправление тачпада…", work, done)
+
+    ttk.Button(touch_buttons, text="Исправить тачпад",
+               command=fix_touchpad).pack(side="left")
+    touch_status = status_label(tab_fix)
+    touch_status.pack(anchor="w", pady=(6, 0))
 
     # ----- вкладка «Прокси»
     tab_proxy = ttk.Frame(notebook, padding=12)
@@ -1859,6 +1912,25 @@ def _pkg_installed(name):
     return result.stdout.strip() == "install ok installed"
 
 
+def dpkg_status_text():
+    """Состояние пакетного менеджера."""
+    lines = []
+    result = run(["dpkg", "--audit"])
+    audit = result.stdout.strip()
+    if audit:
+        lines.append("Обнаружены проблемы:")
+        lines.append(audit[:1500])
+    else:
+        lines.append("dpkg: проблем не найдено")
+    broken = 0
+    result = run(["dpkg-query", "-W", "-f", "${Status}\n"])
+    for line in result.stdout.splitlines():
+        if line and "installed" not in line:
+            broken += 1
+    lines.append("Пакетов не в состоянии installed: %d" % broken)
+    return "\n".join(lines)
+
+
 def kege_status_text():
     """Состояние компонентов КЕГЭ."""
     def has(command):
@@ -1928,7 +2000,7 @@ def main():
     if argv and argv[0] in ("--apply", "--install", "--net-static", "--net-dhcp",
                             "--apt-install", "--panasonic-install",
                             "--install-pantum", "--install-panasonic", "--install-xerox",
-                            "--touchpad-persist", "--apt-online",
+                            "--touchpad-persist", "--apt-online", "--fix-dpkg",
                             "--wifi-connect",
                             "--env-proxy", "--env-proxy-off", "--cert-system",
                             "--nss-tools"):
