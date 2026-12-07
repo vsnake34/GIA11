@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 
@@ -828,6 +829,16 @@ def gui_main():
     except tk.TclError:
         pass
 
+    bottom = ttk.Frame(root, padding=(10, 0, 10, 10))
+    bottom.pack(side="bottom", fill="x")
+
+    busy_frame = ttk.Frame(root, padding=(12, 4, 12, 0))
+    busy_frame.pack(fill="x")
+    busy_label = ttk.Label(busy_frame, text="", foreground="#555555")
+    busy_label.pack(side="left")
+    busy_bar = ttk.Progressbar(busy_frame, mode="indeterminate", length=220)
+    busy_bar.pack(side="left", padx=8)
+
     notebook = ttk.Notebook(root)
     notebook.pack(fill="both", expand=True, padx=10, pady=(10, 4))
 
@@ -1155,19 +1166,25 @@ def gui_main():
     scan_buttons.pack(fill="x")
 
     def install_pantum():
-        result = privileged(["--install-pantum"])
-        handle_result(result, "Драйвер Pantum установлен", equip_status)
-        refresh_equip()
+        run_in_thread(
+            "Установка драйвера Pantum…",
+            lambda: privileged(["--install-pantum"]),
+            lambda result: (handle_result(result, "Драйвер Pantum установлен", equip_status),
+                            refresh_equip()))
 
     def install_panasonic():
-        result = privileged(["--install-panasonic"])
-        handle_result(result, "Драйвер Panasonic установлен", equip_status)
-        refresh_equip()
+        run_in_thread(
+            "Установка драйвера Panasonic…",
+            lambda: privileged(["--install-panasonic"]),
+            lambda result: (handle_result(result, "Драйвер Panasonic установлен", equip_status),
+                            refresh_equip()))
 
     def install_xerox():
-        result = privileged(["--install-xerox"])
-        handle_result(result, "Поддержка Xerox установлена", equip_status)
-        refresh_equip()
+        run_in_thread(
+            "Установка поддержки Xerox…",
+            lambda: privileged(["--install-xerox"]),
+            lambda result: (handle_result(result, "Поддержка Xerox установлена", equip_status),
+                            refresh_equip()))
 
     def check_scanners():
         text = scanners_text()
@@ -1213,13 +1230,18 @@ def gui_main():
     touch_buttons.pack(fill="x", pady=(6, 0))
 
     def fix_touchpad():
-        ok, message = apply_touchpad_user()
-        if not ok:
-            messagebox.showwarning(APP_TITLE, message)
-            return
-        result = privileged(["--touchpad-persist"])
-        handle_result(result, "Тачпад исправлен (%s), настройки сохранены" % message,
-                      equip_status)
+        def work():
+            ok, message = apply_touchpad_user()
+            if not ok:
+                raise RuntimeError(message)
+            return privileged(["--touchpad-persist"]), message
+
+        def done(payload):
+            result, message = payload
+            handle_result(result, "Тачпад исправлен (%s), настройки сохранены" % message,
+                          equip_status)
+
+        run_in_thread("Исправление тачпада…", work, done)
 
     ttk.Button(touch_buttons, text="Исправить тачпад",
                command=fix_touchpad).pack(side="left")
@@ -1235,37 +1257,36 @@ def gui_main():
     online_buttons.pack(fill="x", pady=(6, 0))
 
     def online_pantum():
-        equip_status.configure(text="Скачивание Pantum…", foreground="#555555")
-        root.update_idletasks()
-        try:
+        def work():
             files = fetch_pantum_files()
-        except Exception as error:  # noqa: BLE001
-            messagebox.showerror(APP_TITLE,
-                                 "Не удалось скачать драйвер Pantum:\n" + str(error))
-            equip_status.configure(text="Ошибка загрузки Pantum", foreground="#b00020")
-            return
-        result = privileged(["--apt-install", "|".join(files)])
-        handle_result(result, "Pantum установлен из интернета", equip_status)
-        refresh_equip()
+            return privileged(["--apt-install", "|".join(files)])
+
+        run_in_thread(
+            "Скачивание и установка Pantum…", work,
+            lambda result: (handle_result(result, "Pantum установлен из интернета",
+                                          equip_status), refresh_equip()),
+            failed=lambda error: messagebox.showerror(
+                APP_TITLE, "Не удалось скачать драйвер Pantum:\n" + str(error)))
 
     def online_panasonic():
-        equip_status.configure(text="Скачивание Panasonic…", foreground="#555555")
-        root.update_idletasks()
-        try:
+        def work():
             rpm = fetch_panasonic_rpm()
-        except Exception as error:  # noqa: BLE001
-            messagebox.showerror(APP_TITLE,
-                                 "Не удалось скачать драйвер Panasonic:\n" + str(error))
-            equip_status.configure(text="Ошибка загрузки Panasonic", foreground="#b00020")
-            return
-        result = privileged(["--panasonic-install", rpm])
-        handle_result(result, "Panasonic установлен из интернета", equip_status)
-        refresh_equip()
+            return privileged(["--panasonic-install", rpm])
+
+        run_in_thread(
+            "Скачивание и установка Panasonic…", work,
+            lambda result: (handle_result(result, "Panasonic установлен из интернета",
+                                          equip_status), refresh_equip()),
+            failed=lambda error: messagebox.showerror(
+                APP_TITLE, "Не удалось скачать драйвер Panasonic:\n" + str(error)))
 
     def online_xerox():
-        result = privileged(["--apt-online", "sane-airscan|ipp-usb"])
-        handle_result(result, "Xerox: пакеты установлены из репозитория", equip_status)
-        refresh_equip()
+        run_in_thread(
+            "Установка пакетов Xerox…",
+            lambda: privileged(["--apt-online", "sane-airscan|ipp-usb"]),
+            lambda result: (handle_result(result,
+                                          "Xerox: пакеты установлены из репозитория",
+                                          equip_status), refresh_equip()))
 
     ttk.Button(online_buttons, text="Pantum (скачать)",
                command=online_pantum).pack(side="left")
@@ -1282,17 +1303,24 @@ def gui_main():
     def install_csp():
         paths = filedialog.askopenfilenames(title="Выберите пакеты КриптоПро (.deb)")
         if paths:
-            result = privileged(["--apt-install", "|".join(paths)])
-            handle_result(result, "КриптоПро установлен", equip_status)
-            refresh_equip()
+            run_in_thread(
+                "Установка КриптоПро…",
+                lambda: privileged(["--apt-install", "|".join(paths)]),
+                lambda result: (handle_result(result, "КриптоПро установлен",
+                                              equip_status), refresh_equip()))
 
     def check_readers():
-        result = run(["/opt/cprocsp/bin/amd64/csptest", "-card", "-enum"], timeout=30)
-        text = (result.stdout + result.stderr).strip() or "Считыватели не найдены"
-        equip_info.configure(state="normal")
-        equip_info.delete("1.0", "end")
-        equip_info.insert("end", text)
-        equip_info.configure(state="disabled")
+        def work():
+            result = run(["/opt/cprocsp/bin/amd64/csptest", "-card", "-enum"], timeout=30)
+            return (result.stdout + result.stderr).strip() or "Считыватели не найдены"
+
+        def done(text):
+            equip_info.configure(state="normal")
+            equip_info.delete("1.0", "end")
+            equip_info.insert("end", text)
+            equip_info.configure(state="disabled")
+
+        run_in_thread("Проверка считывателей…", work, done)
 
     ttk.Button(csp_buttons, text="Установить пакеты КриптоПро…",
                command=install_csp).pack(side="left")
@@ -1308,9 +1336,11 @@ def gui_main():
         path = filedialog.askopenfilename(title="Выберите пакет АРМ ГИА-11 (.deb)",
                                           filetypes=[("Пакет Debian", "*.deb")])
         if path:
-            result = privileged(["--apt-install", path])
-            handle_result(result, "АРМ ГИА-11 установлен", equip_status)
-            refresh_equip()
+            run_in_thread(
+                "Установка АРМ ГИА-11…",
+                lambda: privileged(["--apt-install", path]),
+                lambda result: (handle_result(result, "АРМ ГИА-11 установлен",
+                                              equip_status), refresh_equip()))
 
     def launch_gia():
         try:
@@ -1354,9 +1384,11 @@ def gui_main():
     def install_env():
         names = ["python3", "g++", "gdb", "openjdk-17-jdk", "codeblocks",
                  "devcpp", "fpc"]
-        result = privileged(["--apt-online", "|".join(names)])
-        handle_result(result, "Среды программирования установлены", kege_status)
-        refresh_kege()
+        run_in_thread(
+            "Установка сред программирования…",
+            lambda: privileged(["--apt-online", "|".join(names)]),
+            lambda result: (handle_result(result, "Среды программирования установлены",
+                                          kege_status), refresh_kege()))
 
     ttk.Button(env_frame, text="Установить среды программирования",
                command=install_env).pack(anchor="w", pady=(6, 0))
@@ -1371,14 +1403,18 @@ def gui_main():
     def install_office():
         names = ["libreoffice", "libreoffice-writer", "libreoffice-calc",
                  "libreoffice-impress"]
-        result = privileged(["--apt-online", "|".join(names)])
-        handle_result(result, "Офисные программы установлены", kege_status)
-        refresh_kege()
+        run_in_thread(
+            "Установка LibreOffice…",
+            lambda: privileged(["--apt-online", "|".join(names)]),
+            lambda result: (handle_result(result, "Офисные программы установлены",
+                                          kege_status), refresh_kege()))
 
     def install_r7():
-        result = privileged(["--apt-online", "r7-office"])
-        handle_result(result, "R7-Office установлен", kege_status)
-        refresh_kege()
+        run_in_thread(
+            "Установка R7-Office…",
+            lambda: privileged(["--apt-online", "r7-office"]),
+            lambda result: (handle_result(result, "R7-Office установлен",
+                                          kege_status), refresh_kege()))
 
     ttk.Button(office_frame, text="Установить офисные программы (LibreOffice)",
                command=install_office).pack(anchor="w", pady=(6, 0))
@@ -1386,9 +1422,11 @@ def gui_main():
                command=install_r7).pack(anchor="w", pady=(6, 0))
 
     def install_pdf():
-        result = privileged(["--apt-online", "okular"])
-        handle_result(result, "PDF-просмотрщик установлен", kege_status)
-        refresh_kege()
+        run_in_thread(
+            "Установка PDF-просмотрщика…",
+            lambda: privileged(["--apt-online", "okular"]),
+            lambda result: (handle_result(result, "PDF-просмотрщик установлен",
+                                          kege_status), refresh_kege()))
 
     ttk.Button(office_frame, text="Установить PDF-просмотрщик (Okular)",
                command=install_pdf).pack(anchor="w", pady=(6, 0))
@@ -1503,47 +1541,50 @@ def gui_main():
 
     def download():
         url = cert_url.get().strip()
-        last_error = None
-        modes = [(1, True), (2, False)]
-        for attempt, direct in modes:
-            cert_status.configure(
-                text="Скачивание… попытка %d из 2 (%s)" %
-                     (attempt, "напрямую" if direct else "через прокси"),
-                foreground="#555555")
-            root.update_idletasks()
+
+        def work():
+            last_error = None
+            for attempt, direct in [(1, True), (2, False)]:
+                try:
+                    fd, path = tempfile.mkstemp(prefix="espd-ca-", suffix=".crt")
+                    os.close(fd)
+                    download_certificate(url, path, timeout=15, direct=direct)
+                    return path
+                except Exception as error:  # noqa: BLE001
+                    last_error = error
+                    time.sleep(1)
+            raise RuntimeError(str(last_error))
+
+        def done(path):
+            state["path"] = path
+            show_info(cert_subject(path) or "Сертификат загружен")
+            cert_status.configure(text="Сертификат загружен", foreground="#1b6b1b")
+
+        def failed(error):
             try:
-                fd, path = tempfile.mkstemp(prefix="espd-ca-", suffix=".crt")
-                os.close(fd)
-                download_certificate(url, path, timeout=15, direct=direct)
-                state["path"] = path
-                show_info(cert_subject(path) or "Сертификат загружен")
-                cert_status.configure(text="Сертификат загружен", foreground="#1b6b1b")
+                builtin = builtin_certificate()
+                state["path"] = builtin
+                show_info(cert_subject(builtin) + "\n\n(встроенный сертификат)")
+                cert_status.configure(
+                    text="Сеть недоступна (%s) — используется встроенный сертификат" % error,
+                    foreground="#8a6d00")
                 return
-            except Exception as error:  # noqa: BLE001
-                last_error = error
-                root.update_idletasks()
-                time.sleep(1)
-        try:
-            builtin = builtin_certificate()
-            state["path"] = builtin
-            show_info(cert_subject(builtin) + "\n\n(встроенный сертификат)")
-            cert_status.configure(
-                text="Сеть недоступна (%s) — используется встроенный сертификат" % last_error,
-                foreground="#8a6d00")
-            return
-        except Exception:  # noqa: BLE001
-            pass
-        installed = "/usr/local/share/ca-certificates/espd-ca.crt"
-        if os.path.exists(installed) and messagebox.askyesno(
-                APP_TITLE,
-                "Скачать не удалось (%s).\n\n"
-                "Использовать уже установленный в системе сертификат?" % last_error):
-            state["path"] = installed
-            show_info(cert_subject(installed))
-            cert_status.configure(text="Используется установленный сертификат",
-                                  foreground="#8a6d00")
-            return
-        messagebox.showerror(APP_TITLE, "Не удалось скачать сертификат:\n" + str(last_error))
+            except Exception:  # noqa: BLE001
+                pass
+            installed = "/usr/local/share/ca-certificates/espd-ca.crt"
+            if os.path.exists(installed) and messagebox.askyesno(
+                    APP_TITLE,
+                    "Скачать не удалось (%s).\n\n"
+                    "Использовать уже установленный в системе сертификат?" % error):
+                state["path"] = installed
+                show_info(cert_subject(installed))
+                cert_status.configure(text="Используется установленный сертификат",
+                                      foreground="#8a6d00")
+                return
+            messagebox.showerror(APP_TITLE,
+                                 "Не удалось скачать сертификат:\n" + str(error))
+
+        run_in_thread("Скачивание сертификата…", work, done, failed=failed)
 
     def choose():
         path = filedialog.askopenfilename(
@@ -1564,28 +1605,32 @@ def gui_main():
         info = cert_subject(path)
         if not messagebox.askyesno(APP_TITLE, "Установить этот сертификат в доверенные?\n\n" + info):
             return
-        result = privileged(["--cert-system", path])
-        if result.returncode != 0:
-            messagebox.showerror(APP_TITLE, "Ошибка установки в систему:\n" +
-                                 (result.stdout or result.stderr).strip())
-            return
-        if not shutil.which("certutil"):
-            tools = privileged(["--nss-tools"])
-            if tools.returncode != 0:
+
+        def work():
+            result = privileged(["--cert-system", path])
+            if result.returncode != 0:
+                raise RuntimeError((result.stdout or result.stderr).strip())
+            tools = None
+            if not shutil.which("certutil"):
+                tools = privileged(["--nss-tools"])
+            return install_cert_user(path), tools
+
+        def done(payload):
+            messages, tools = payload
+            if tools is not None and tools.returncode != 0:
                 cert_status.configure(text="Системное хранилище обновлено; "
                                            "certutil установить не удалось",
                                       foreground="#8a6d00")
-        messages = install_cert_user(path)
-        show_info(info + "\n\n" + "\n".join(messages))
-        cert_status.configure(text="Сертификат установлен", foreground="#1b6b1b")
+            show_info(info + "\n\n" + "\n".join(messages))
+            cert_status.configure(text="Сертификат установлен", foreground="#1b6b1b")
+
+        run_in_thread("Установка сертификата…", work, done)
 
     ttk.Button(cert_buttons, text="Скачать с сайта ЕСПД", command=download).pack(side="left")
     ttk.Button(cert_buttons, text="Выбрать файл…", command=choose).pack(side="left", padx=8)
     ttk.Button(cert_buttons, text="Установить сертификат", command=install).pack(side="right")
 
     # ----- общий статус / установка
-    bottom = ttk.Frame(root, padding=(10, 0, 10, 10))
-    bottom.pack(fill="x")
     install_frame = ttk.Frame(bottom)
     if not is_installed():
         install_frame.pack(fill="x", pady=(0, 6))
@@ -1606,6 +1651,37 @@ def gui_main():
                    command=do_install).pack(side="right")
 
     ttk.Button(bottom, text="Закрыть", command=root.destroy).pack(side="right")
+
+    def busy_start(text):
+        busy_label.configure(text=text)
+        busy_bar.start(10)
+        root.update_idletasks()
+
+    def busy_stop():
+        busy_bar.stop()
+        busy_label.configure(text="")
+
+    def run_in_thread(text, work, done, failed=None):
+        busy_start(text)
+
+        def runner():
+            try:
+                result = work()
+            except Exception as error:  # noqa: BLE001
+                result = error
+            root.after(0, lambda: finish(result))
+
+        def finish(result):
+            busy_stop()
+            if isinstance(result, Exception):
+                if failed is not None:
+                    failed(result)
+                else:
+                    messagebox.showerror(APP_TITLE, str(result))
+                return
+            done(result)
+
+        threading.Thread(target=runner, daemon=True).start()
 
     def handle_result(result, ok_text, label):
         if result.returncode == 0 and result.stdout.startswith("OK"):
