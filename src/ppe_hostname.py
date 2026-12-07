@@ -1451,6 +1451,18 @@ def gui_main():
     ttk.Button(env_buttons2, text="Установить Free Pascal",
                command=install_fpc).pack(side="left")
 
+    def install_pycharm():
+        run_in_thread(
+            "Установка PyCharm…",
+            lambda: privileged(["--apt-online", "pycharm"]),
+            lambda result: (handle_result(result, "PyCharm установлен", kege_status),
+                            refresh_kege()))
+
+    env_buttons3 = ttk.Frame(env_frame)
+    env_buttons3.pack(fill="x", pady=(6, 0))
+    ttk.Button(env_buttons3, text="Установить PyCharm",
+               command=install_pycharm).pack(side="left")
+
     text_frame = ttk.LabelFrame(kege_body, text="Текстовые редакторы", padding=8)
     text_frame.pack(fill="x", pady=(6, 0))
     ttk.Label(text_frame, text="Kate и Gedit — для работы с текстовыми файлами.",
@@ -1619,16 +1631,44 @@ def gui_main():
     ttk.Button(office_frame, text="Установить альтернативу (R7-Office)",
                command=install_r7).pack(anchor="w", pady=(6, 0))
 
-    def install_pdf():
+    def install_okular():
         run_in_thread(
-            "Установка PDF-инструментов…",
-            lambda: privileged(["--apt-online",
-                                "okular|pdfarranger|qpdf|ghostscript|poppler-utils"]),
-            lambda result: (handle_result(result, "PDF-инструменты установлены",
+            "Установка Okular…",
+            lambda: privileged(["--apt-online", "okular"]),
+            lambda result: (handle_result(result, "Okular установлен", kege_status),
+                            refresh_kege()))
+
+    def install_foxit():
+        run_in_thread(
+            "Установка Foxit Reader…",
+            lambda: privileged(["--apt-online", "foxitreader"]),
+            lambda result: (handle_result(result, "Foxit Reader установлен",
                                           kege_status), refresh_kege()))
 
-    ttk.Button(office_frame, text="Установить PDF-просмотрщик (Okular)",
-               command=install_pdf).pack(anchor="w", pady=(6, 0))
+    def install_pdfarranger():
+        run_in_thread(
+            "Установка PDF Arranger…",
+            lambda: privileged(["--apt-online", "pdfarranger"]),
+            lambda result: (handle_result(result, "PDF Arranger установлен",
+                                          kege_status), refresh_kege()))
+
+    def install_qpdf():
+        run_in_thread(
+            "Установка qpdf…",
+            lambda: privileged(["--apt-online", "qpdf"]),
+            lambda result: (handle_result(result, "qpdf установлен", kege_status),
+                            refresh_kege()))
+
+    pdf_buttons = ttk.Frame(office_frame)
+    pdf_buttons.pack(fill="x", pady=(6, 0))
+    ttk.Button(pdf_buttons, text="Установить Okular",
+               command=install_okular).pack(side="left")
+    ttk.Button(pdf_buttons, text="Установить Foxit Reader",
+               command=install_foxit).pack(side="left", padx=6)
+    ttk.Button(pdf_buttons, text="Установить PDF Arranger",
+               command=install_pdfarranger).pack(side="left")
+    ttk.Button(pdf_buttons, text="Установить qpdf",
+               command=install_qpdf).pack(side="left", padx=6)
 
     ttk.Button(kege_body, text="Проверить компоненты",
                command=refresh_kege).pack(anchor="w", pady=(6, 0))
