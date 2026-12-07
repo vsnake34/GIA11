@@ -1458,7 +1458,7 @@ def gui_main():
             for row, (name, present) in enumerate(chunk):
                 ttk.Label(frame, text=name + ":",
                           font=("Sans", 9)).grid(row=row, column=0, sticky="w")
-                ttk.Label(frame, text="есть" if present else "нет",
+                ttk.Label(frame, text=present if present else "нет",
                           font=("Sans", 9),
                           foreground="#1b6b1b" if present else "#b00020").grid(
                               row=row, column=1, sticky="w", padx=(6, 0))
@@ -2380,45 +2380,67 @@ def dpkg_status_text():
     return "\n".join(lines)
 
 
-def kege_status_items():
-    """Список конкретных программ КЕГЭ: (название, установлена)."""
-    def has(command):
-        return shutil.which(command) is not None
+def _pkg_version(name):
+    result = run(["dpkg-query", "-W", "-f", "${Status}\t${Version}", name])
+    text = result.stdout.strip()
+    if "install ok installed" in text:
+        parts = text.split("\t")
+        if len(parts) > 1 and parts[1]:
+            return parts[1]
+    return ""
 
-    return [
-        ("Python 3", has("python3")),
-        ("G++", has("g++")),
-        ("GDB", has("gdb")),
-        ("Java (JDK)", has("javac")),
-        ("Code::Blocks", has("codeblocks")),
-        ("Dev-C++", has("devcpp")),
-        ("Free Pascal", has("fpc")),
-        ("PyCharm", os.path.isdir("/opt/pycharm")),
-        ("LibreOffice", has("libreoffice")),
-        ("R7-Office", has("r7-office")),
-        ("Okular", has("okular")),
-        ("Foxit Reader", has("foxitreader")),
-        ("PDF Arranger", has("pdfarranger")),
-        ("qpdf", has("qpdf")),
-        ("Kate", has("kate")),
-        ("Gedit", has("gedit")),
-        ("GIMP", has("gimp")),
-        ("Inkscape", has("inkscape")),
-        ("KolourPaint", has("kolourpaint")),
-        ("7-Zip", has("7z")),
-        ("Ark", has("ark")),
-        ("zip", has("zip")),
-        ("unzip", has("unzip")),
-        ("Nautilus", has("nautilus")),
-        ("Caja", has("caja")),
-        ("Midnight Commander", has("mc")),
-    ]
+
+def _short_version(value):
+    if not value:
+        return ""
+    value = value.split(":", 1)[-1]
+    value = value.split("-")[0]
+    return value
+
+
+KEGE_PACKAGES = [
+    ("Python 3", "python3"),
+    ("G++", "g++"),
+    ("GDB", "gdb"),
+    ("Java (JDK)", "openjdk-17-jdk"),
+    ("Code::Blocks", "codeblocks"),
+    ("Dev-C++", "devcpp"),
+    ("Free Pascal", "fpc"),
+    ("PyCharm", "pycharm"),
+    ("LibreOffice", "libreoffice-core"),
+    ("R7-Office", "r7-office"),
+    ("Okular", "okular"),
+    ("Foxit Reader", "foxitreader"),
+    ("PDF Arranger", "pdfarranger"),
+    ("qpdf", "qpdf"),
+    ("Kate", "kate"),
+    ("Gedit", "gedit"),
+    ("GIMP", "gimp"),
+    ("Inkscape", "inkscape"),
+    ("KolourPaint", "kolourpaint"),
+    ("7-Zip", "p7zip-full"),
+    ("Ark", "ark"),
+    ("zip", "zip"),
+    ("unzip", "unzip"),
+    ("Nautilus", "nautilus"),
+    ("Caja", "caja"),
+    ("Midnight Commander", "mc"),
+]
+
+
+def kege_status_items():
+    """Список программ КЕГЭ: (название, версия или None)."""
+    items = []
+    for name, package in KEGE_PACKAGES:
+        version = _short_version(_pkg_version(package))
+        items.append((name, version or None))
+    return items
 
 
 def kege_status_text():
     lines = ["Компоненты для КЕГЭ:"]
-    for name, present in kege_status_items():
-        lines.append("%s: %s" % (name, "есть" if present else "нет"))
+    for name, version in kege_status_items():
+        lines.append("%s: %s" % (name, version or "нет"))
     return "\n".join(lines)
 
 
