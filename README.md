@@ -44,6 +44,24 @@ drivers/ipp-usb.deb           # ipp-usb (Xerox B205 по USB)
 
 На выходе — самодостаточный ELF `ppe-hostname`.
 
+## Где взять драйверы
+
+В самой утилите на вкладке «Оборудование» есть кнопки **«Pantum (скачать)»**,
+**«Panasonic (скачать)»** и **«Xerox (репозиторий)»** — они скачивают и
+устанавливают драйверы автоматически (нужен интернет).
+
+Ссылки для ручной сборки:
+
+| Компонент | Источник |
+|---|---|
+| Pantum M6500/M6550 (архив с `.deb`) | https://www.prink.it/images/FILES/IT/driver/Pantum-M6200-M6500-M6550-M6600-MS6000-Series-LINUX-Driver-V1-4-0-tar.gz |
+| Panasonic `libsane-panakvs` (RPM) | http://bugs.rosalinux.ru/rosa/repo-archive/rosa13/rosa13/x86_64/non-free/libsane-panakvs-1.7.0-2-rosa13.x86_64.rpm |
+| `libjpeg.so.8` (зависимость Pantum) | http://archive.ubuntu.com/ubuntu/pool/main/libj/libjpeg-turbo/libjpeg-turbo8_2.1.2-0ubuntu1_amd64.deb |
+| Xerox B205 (`sane-airscan`, `ipp-usb`) | `sudo apt install sane-airscan ipp-usb` (репозиторий Astra) |
+
+Официальные сайты производителей могут требовать регистрации, поэтому
+в утилите используются доступные зеркала и репозитории.
+
 ## Использование
 
 1. Скопируйте `ppe-hostname` на компьютер (например, с флешки).

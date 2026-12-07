@@ -45,6 +45,12 @@ INSTALLED_HELPER = "/usr/local/bin/ppe-hostname"
 DESKTOP_PATH = "/usr/share/applications/ppe-hostname.desktop"
 NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 CERT_URL = "https://espd.wifi.rt.ru/docs/ca-root.crt"
+PANTUM_URL = ("https://www.prink.it/images/FILES/IT/driver/"
+              "Pantum-M6200-M6500-M6550-M6600-MS6000-Series-LINUX-Driver-V1-4-0-tar.gz")
+PANAKVS_URL = ("http://bugs.rosalinux.ru/rosa/repo-archive/rosa13/rosa13/"
+               "x86_64/non-free/libsane-panakvs-1.7.0-2-rosa13.x86_64.rpm")
+LIBJPEG_URL = ("http://archive.ubuntu.com/ubuntu/pool/main/libj/"
+               "libjpeg-turbo/libjpeg-turbo8_2.1.2-0ubuntu1_amd64.deb")
 
 # Корневой сертификат ЕСПД (ca-root.crt), встроен на случай отсутствия сети
 CERT_B64 = """LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUN3VENDQWlLZ0F3SUJBZ0lKQUkzTWwxMTdu
@@ -599,6 +605,45 @@ def write_embedded(b64_text, filename):
     return path
 
 
+def download_file(url, destination, timeout=90):
+    request = urllib.request.Request(url, headers={"User-Agent": "ppe-hostname"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        with open(destination, "wb") as handle:
+            shutil.copyfileobj(response, handle)
+    return destination
+
+
+def fetch_pantum_files():
+    import tarfile
+    tmpdir = tempfile.mkdtemp(prefix="pantum-")
+    archive = os.path.join(tmpdir, "pantum-driver.tar.gz")
+    download_file(PANTUM_URL, archive, timeout=120)
+    with tarfile.open(archive, "r:gz") as handle:
+        try:
+            handle.extractall(tmpdir, filter="data")
+        except TypeError:
+            handle.extractall(tmpdir)
+    sane_all = glob.glob(os.path.join(tmpdir, "**", "*Sane*.deb"), recursive=True)
+    sane = [path for path in sane_all
+            if "x86_64" in os.path.basename(path) or "amd64" in os.path.basename(path)]
+    if not sane:
+        sane = sane_all
+    printer = glob.glob(os.path.join(tmpdir, "**", "*Series-3.0.x86_64.deb"),
+                        recursive=True)
+    if not sane or not printer:
+        raise RuntimeError("в архиве Pantum не найдены .deb-пакеты")
+    jpeg = os.path.join(tmpdir, "libjpeg8.deb")
+    download_file(LIBJPEG_URL, jpeg)
+    return [jpeg, sane[0], printer[0]]
+
+
+def fetch_panasonic_rpm():
+    tmpdir = tempfile.mkdtemp(prefix="panakvs-")
+    path = os.path.join(tmpdir, "libsane-panakvs.rpm")
+    download_file(PANAKVS_URL, path)
+    return path
+
+
 def install_deb_paths(paths):
     env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
     for path in paths:
@@ -708,6 +753,14 @@ def helper_main(argv):
         if action == "--panasonic-install":
             install_panasonic_rpm(payload)
             print("OK\tpanasonic")
+            return 0
+        if action == "--apt-online":
+            names = [item for item in payload.split("|") if item]
+            result = run(["apt-get", "install", "-y"] + names,
+                         env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
+            if result.returncode != 0:
+                raise RuntimeError((result.stderr or result.stdout or "")[-600:])
+            print("OK\t" + ",".join(names))
             return 0
         if action == "--touchpad-persist":
             path = save_touchpad_xorg()
@@ -1087,6 +1140,56 @@ def gui_main():
 
     ttk.Button(touch_buttons, text="Исправить тачпад",
                command=fix_touchpad).pack(side="left")
+
+    online_frame = ttk.LabelFrame(tab_equip, text="Загрузка драйверов из интернета",
+                                   padding=8)
+    online_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(online_frame,
+              text="Если встроенных драйверов нет, их можно скачать и установить "
+                   "автоматически (нужен доступ в интернет).",
+              wraplength=780, foreground="#444444").pack(anchor="w")
+    online_buttons = ttk.Frame(online_frame)
+    online_buttons.pack(fill="x", pady=(6, 0))
+
+    def online_pantum():
+        equip_status.configure(text="Скачивание Pantum…", foreground="#555555")
+        root.update_idletasks()
+        try:
+            files = fetch_pantum_files()
+        except Exception as error:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE,
+                                 "Не удалось скачать драйвер Pantum:\n" + str(error))
+            equip_status.configure(text="Ошибка загрузки Pantum", foreground="#b00020")
+            return
+        result = privileged(["--apt-install", "|".join(files)])
+        handle_result(result, "Pantum установлен из интернета", equip_status)
+        refresh_equip()
+
+    def online_panasonic():
+        equip_status.configure(text="Скачивание Panasonic…", foreground="#555555")
+        root.update_idletasks()
+        try:
+            rpm = fetch_panasonic_rpm()
+        except Exception as error:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE,
+                                 "Не удалось скачать драйвер Panasonic:\n" + str(error))
+            equip_status.configure(text="Ошибка загрузки Panasonic", foreground="#b00020")
+            return
+        result = privileged(["--panasonic-install", rpm])
+        handle_result(result, "Panasonic установлен из интернета", equip_status)
+        refresh_equip()
+
+    def online_xerox():
+        result = privileged(["--apt-online", "sane-airscan|ipp-usb"])
+        handle_result(result, "Xerox: пакеты установлены из репозитория", equip_status)
+        refresh_equip()
+
+    ttk.Button(online_buttons, text="Pantum (скачать)",
+               command=online_pantum).pack(side="left")
+    ttk.Button(online_buttons, text="Panasonic (скачать)",
+               command=online_panasonic).pack(side="left", padx=6)
+    ttk.Button(online_buttons, text="Xerox (репозиторий)",
+               command=online_xerox).pack(side="left")
 
     csp_frame = ttk.LabelFrame(tab_equip, text="КриптоПро CSP", padding=8)
     csp_frame.pack(fill="x", pady=(6, 0))
@@ -1559,7 +1662,7 @@ def main():
     if argv and argv[0] in ("--apply", "--install", "--net-static", "--net-dhcp",
                             "--apt-install", "--panasonic-install",
                             "--install-pantum", "--install-panasonic", "--install-xerox",
-                            "--touchpad-persist",
+                            "--touchpad-persist", "--apt-online",
                             "--wifi-connect",
                             "--env-proxy", "--env-proxy-off", "--cert-system",
                             "--nss-tools"):
