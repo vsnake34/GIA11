@@ -29,6 +29,7 @@ try:
     from driver_blobs import *  # noqa: F401,F403
 except Exception:  # noqa: BLE001 - во встроенном варианте константы уже определены
     pass
+import webbrowser
 
 
 # Временный файл исходника, созданный ELF-лаунчером: удаляем после запуска
@@ -1702,7 +1703,19 @@ def gui_main():
         ttk.Button(install_frame, text="Установить ярлык в меню (один раз)",
                    command=do_install).pack(side="right")
 
-    ttk.Button(bottom, text="Закрыть", command=root.destroy).pack(side="right")
+    footer = ttk.Frame(bottom)
+    footer.pack(fill="x")
+
+    author_frame = ttk.Frame(footer)
+    author_frame.pack(side="left")
+    ttk.Label(author_frame, text="Автор: Ильин И.В.").pack(side="left")
+    telegram = tk.Label(author_frame, text="tg.me/ViperSnakeTG", fg="#0b6bcb",
+                        cursor="hand2")
+    telegram.pack(side="left", padx=8)
+    telegram.bind("<Button-1>",
+                  lambda event: webbrowser.open("https://t.me/ViperSnakeTG"))
+
+    ttk.Button(footer, text="Закрыть", command=root.destroy).pack(side="right")
 
     def busy_start(text):
         if not busy_frame.winfo_manager():
