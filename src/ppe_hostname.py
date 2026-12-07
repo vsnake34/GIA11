@@ -488,6 +488,55 @@ def apply_proxy_user(host, port, bypass):
     return errors
 
 
+def firefox_profiles():
+    base = os.path.expanduser("~/.mozilla/firefox")
+    if not os.path.isdir(base):
+        return []
+    return glob.glob(os.path.join(base, "*", "prefs.js"))
+
+
+def apply_firefox_proxy(host, port, bypass, enabled=True):
+    """Прописывает прокси в prefs.js всех профилей Firefox."""
+    prefs = [("network.proxy.type", "1" if enabled else "0")]
+    if enabled:
+        prefs += [
+            ("network.proxy.http", '"%s"' % host),
+            ("network.proxy.http_port", str(int(port))),
+            ("network.proxy.ssl", '"%s"' % host),
+            ("network.proxy.ssl_port", str(int(port))),
+            ("network.proxy.share_proxy_settings", "true"),
+            ("network.proxy.no_proxies_on", '"%s"' % bypass.replace('"', "")),
+        ]
+    keys = {key for key, _ in prefs}
+    updated = 0
+    for path in firefox_profiles():
+        try:
+            lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+        except OSError:
+            continue
+        filtered = []
+        for line in lines:
+            match = re.match(r'\s*user_pref\("([^"]+)"', line)
+            if match and match.group(1) in keys:
+                continue
+            filtered.append(line)
+        for key, value in prefs:
+            filtered.append('user_pref("%s", %s);' % (key, value))
+        backup = path + ".bak-ppe"
+        if not os.path.exists(backup):
+            try:
+                shutil.copy2(path, backup)
+            except OSError:
+                pass
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("\n".join(filtered) + "\n")
+            updated += 1
+        except OSError:
+            continue
+    return updated
+
+
 def disable_proxy_user():
     run(["gsettings", "set", "org.gnome.system.proxy", "mode", "none"])
     if shutil.which("kwriteconfig5"):
@@ -1815,21 +1864,30 @@ def gui_main():
                                         (result.stdout or result.stderr).strip(),
                                    foreground="#b00020")
             return
-        proxy_status.configure(text="Прокси включён: %s:%s" % (host, port),
-                               foreground="#1b6b1b")
+        profiles = apply_firefox_proxy(host, port, bypass)
+        message = "Прокси включён: %s:%s" % (host, port)
+        if profiles:
+            message += "; Firefox: настроен"
+        else:
+            message += "; Firefox: профили не найдены"
+        proxy_status.configure(text=message, foreground="#1b6b1b")
         if errors:
             proxy_status.configure(text=proxy_status.cget("text") + " (частично)")
 
     def disable_proxy():
         disable_proxy_user()
         privileged(["--env-proxy-off"])
-        proxy_status.configure(text="Прокси отключён", foreground="#1b6b1b")
+        profiles = apply_firefox_proxy("", "", "", enabled=False)
+        message = "Прокси отключён"
+        if profiles:
+            message += "; Firefox: отключён"
+        proxy_status.configure(text=message, foreground="#1b6b1b")
 
     ttk.Button(proxy_buttons, text="Применить прокси", command=apply_proxy).pack(side="left")
     ttk.Button(proxy_buttons, text="Отключить прокси", command=disable_proxy).pack(side="left", padx=8)
     ttk.Label(tab_proxy,
-              text="Примечание: в Firefox прокси задаётся отдельно "
-                   "(Настройки → Основные → Параметры сети).",
+              text="Прокси применяется в системе и в профилях Firefox (prefs.js). "
+                   "Если Firefox открыт, перезапустите его — он сохранит настройки при выходе.",
               wraplength=700, foreground="#8a6d00").pack(anchor="w", pady=(8, 0))
 
     # ----- вкладка «Сертификат»
