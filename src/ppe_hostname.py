@@ -1388,60 +1388,140 @@ def gui_main():
     ttk.Label(text_frame, text="Kate и Gedit — для работы с текстовыми файлами.",
               wraplength=780, foreground="#444444").pack(anchor="w")
 
-    def install_text_editors():
+    def install_kate():
         run_in_thread(
-            "Установка текстовых редакторов…",
-            lambda: privileged(["--apt-online", "kate|gedit"]),
-            lambda result: (handle_result(result, "Текстовые редакторы установлены",
-                                          kege_status), refresh_kege()))
+            "Установка Kate…",
+            lambda: privileged(["--apt-online", "kate"]),
+            lambda result: (handle_result(result, "Kate установлен", kege_status),
+                            refresh_kege()))
 
-    ttk.Button(text_frame, text="Установить Kate и Gedit",
-               command=install_text_editors).pack(anchor="w", pady=(6, 0))
+    def install_gedit():
+        run_in_thread(
+            "Установка Gedit…",
+            lambda: privileged(["--apt-online", "gedit"]),
+            lambda result: (handle_result(result, "Gedit установлен", kege_status),
+                            refresh_kege()))
+
+    text_buttons = ttk.Frame(text_frame)
+    text_buttons.pack(fill="x", pady=(6, 0))
+    ttk.Button(text_buttons, text="Установить Kate",
+               command=install_kate).pack(side="left")
+    ttk.Button(text_buttons, text="Установить Gedit",
+               command=install_gedit).pack(side="left", padx=6)
 
     graphics_frame = ttk.LabelFrame(kege_body, text="Графические редакторы", padding=8)
     graphics_frame.pack(fill="x", pady=(6, 0))
     ttk.Label(graphics_frame, text="GIMP, Inkscape, KolourPaint.",
               wraplength=780, foreground="#444444").pack(anchor="w")
 
-    def install_graphics():
+    def install_gimp():
         run_in_thread(
-            "Установка графических редакторов…",
-            lambda: privileged(["--apt-online", "gimp|inkscape|kolourpaint"]),
-            lambda result: (handle_result(result, "Графические редакторы установлены",
-                                          kege_status), refresh_kege()))
+            "Установка GIMP…",
+            lambda: privileged(["--apt-online", "gimp"]),
+            lambda result: (handle_result(result, "GIMP установлен", kege_status),
+                            refresh_kege()))
 
-    ttk.Button(graphics_frame, text="Установить GIMP, Inkscape и KolourPaint",
-               command=install_graphics).pack(anchor="w", pady=(6, 0))
+    def install_inkscape():
+        run_in_thread(
+            "Установка Inkscape…",
+            lambda: privileged(["--apt-online", "inkscape"]),
+            lambda result: (handle_result(result, "Inkscape установлен", kege_status),
+                            refresh_kege()))
+
+    def install_kolourpaint():
+        run_in_thread(
+            "Установка KolourPaint…",
+            lambda: privileged(["--apt-online", "kolourpaint"]),
+            lambda result: (handle_result(result, "KolourPaint установлен", kege_status),
+                            refresh_kege()))
+
+    graphics_buttons = ttk.Frame(graphics_frame)
+    graphics_buttons.pack(fill="x", pady=(6, 0))
+    ttk.Button(graphics_buttons, text="Установить GIMP",
+               command=install_gimp).pack(side="left")
+    ttk.Button(graphics_buttons, text="Установить Inkscape",
+               command=install_inkscape).pack(side="left", padx=6)
+    ttk.Button(graphics_buttons, text="Установить KolourPaint",
+               command=install_kolourpaint).pack(side="left")
 
     archive_frame = ttk.LabelFrame(kege_body, text="Архиваторы", padding=8)
     archive_frame.pack(fill="x", pady=(6, 0))
-    ttk.Label(archive_frame, text="7-Zip, Ark, zip/unzip.",
+    ttk.Label(archive_frame, text="7-Zip, Ark, zip, unzip.",
               wraplength=780, foreground="#444444").pack(anchor="w")
 
-    def install_archivers():
+    def install_7zip():
         run_in_thread(
-            "Установка архиваторов…",
-            lambda: privileged(["--apt-online", "p7zip-full|ark|unzip|zip"]),
-            lambda result: (handle_result(result, "Архиваторы установлены",
-                                          kege_status), refresh_kege()))
+            "Установка 7-Zip…",
+            lambda: privileged(["--apt-online", "p7zip-full"]),
+            lambda result: (handle_result(result, "7-Zip установлен", kege_status),
+                            refresh_kege()))
 
-    ttk.Button(archive_frame, text="Установить 7-Zip, Ark и zip/unzip",
-               command=install_archivers).pack(anchor="w", pady=(6, 0))
+    def install_ark():
+        run_in_thread(
+            "Установка Ark…",
+            lambda: privileged(["--apt-online", "ark"]),
+            lambda result: (handle_result(result, "Ark установлен", kege_status),
+                            refresh_kege()))
+
+    def install_zip():
+        run_in_thread(
+            "Установка zip…",
+            lambda: privileged(["--apt-online", "zip"]),
+            lambda result: (handle_result(result, "zip установлен", kege_status),
+                            refresh_kege()))
+
+    def install_unzip():
+        run_in_thread(
+            "Установка unzip…",
+            lambda: privileged(["--apt-online", "unzip"]),
+            lambda result: (handle_result(result, "unzip установлен", kege_status),
+                            refresh_kege()))
+
+    archive_buttons = ttk.Frame(archive_frame)
+    archive_buttons.pack(fill="x", pady=(6, 0))
+    ttk.Button(archive_buttons, text="Установить 7-Zip",
+               command=install_7zip).pack(side="left")
+    ttk.Button(archive_buttons, text="Установить Ark",
+               command=install_ark).pack(side="left", padx=6)
+    ttk.Button(archive_buttons, text="Установить zip",
+               command=install_zip).pack(side="left")
+    ttk.Button(archive_buttons, text="Установить unzip",
+               command=install_unzip).pack(side="left", padx=6)
 
     files_frame = ttk.LabelFrame(kege_body, text="Файловые менеджеры", padding=8)
     files_frame.pack(fill="x", pady=(6, 0))
     ttk.Label(files_frame, text="Nautilus, Caja, Midnight Commander.",
               wraplength=780, foreground="#444444").pack(anchor="w")
 
-    def install_file_managers():
+    def install_nautilus():
         run_in_thread(
-            "Установка файловых менеджеров…",
-            lambda: privileged(["--apt-online", "nautilus|caja|mc"]),
-            lambda result: (handle_result(result, "Файловые менеджеры установлены",
+            "Установка Nautilus…",
+            lambda: privileged(["--apt-online", "nautilus"]),
+            lambda result: (handle_result(result, "Nautilus установлен", kege_status),
+                            refresh_kege()))
+
+    def install_caja():
+        run_in_thread(
+            "Установка Caja…",
+            lambda: privileged(["--apt-online", "caja"]),
+            lambda result: (handle_result(result, "Caja установлен", kege_status),
+                            refresh_kege()))
+
+    def install_mc():
+        run_in_thread(
+            "Установка Midnight Commander…",
+            lambda: privileged(["--apt-online", "mc"]),
+            lambda result: (handle_result(result, "Midnight Commander установлен",
                                           kege_status), refresh_kege()))
 
-    ttk.Button(files_frame, text="Установить Nautilus, Caja и MC",
-               command=install_file_managers).pack(anchor="w", pady=(6, 0))
+    files_buttons = ttk.Frame(files_frame)
+    files_buttons.pack(fill="x", pady=(6, 0))
+    ttk.Button(files_buttons, text="Установить Nautilus",
+               command=install_nautilus).pack(side="left")
+    ttk.Button(files_buttons, text="Установить Caja",
+               command=install_caja).pack(side="left", padx=6)
+    ttk.Button(files_buttons, text="Установить MC",
+               command=install_mc).pack(side="left")
 
     office_frame = ttk.LabelFrame(kege_body, text="Офисные программы", padding=8)
     office_frame.pack(fill="x", pady=(6, 0))
