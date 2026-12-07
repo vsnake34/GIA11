@@ -981,11 +981,19 @@ def gui_main():
     entries["dns2"].insert(0, "95.167.167.96")
     entries["mtu"].insert(0, "1500")
 
+    net_buttons = ttk.Frame(tab_net)
+    net_buttons.pack(side="bottom", fill="x", pady=(8, 0))
+    net_status = status_label(tab_net)
+    net_status.pack(side="bottom", anchor="w", pady=(4, 0))
+
     info_frame = ttk.LabelFrame(tab_net, text="Текущие настройки", padding=8)
     info_frame.pack(fill="both", expand=True, pady=(8, 0))
-    net_info = tk.Text(info_frame, height=8, wrap="word", font=("Monospace", 9),
+    net_info = tk.Text(info_frame, height=5, wrap="word", font=("Monospace", 9),
                        state="disabled", background="#f7f7f7")
-    net_info.pack(fill="both", expand=True)
+    net_scroll = ttk.Scrollbar(info_frame, orient="vertical", command=net_info.yview)
+    net_info.configure(yscrollcommand=net_scroll.set)
+    net_scroll.pack(side="right", fill="y")
+    net_info.pack(side="left", fill="both", expand=True)
 
     def refresh_net_info():
         device = device_combo.get().strip()
@@ -997,11 +1005,6 @@ def gui_main():
 
     device_combo.bind("<<ComboboxSelected>>", lambda event: refresh_net_info())
     root.after(800, refresh_net_info)
-
-    net_status = status_label(tab_net)
-    net_status.pack(anchor="w", pady=(8, 0))
-    net_buttons = ttk.Frame(tab_net)
-    net_buttons.pack(fill="x", pady=(8, 0))
 
     def apply_net():
         device = device_combo.get().strip()
