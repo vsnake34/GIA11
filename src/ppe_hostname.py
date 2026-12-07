@@ -1298,7 +1298,7 @@ def gui_main():
     ttk.Label(tab_kege, text="Программное обеспечение для КЕГЭ",
               font=("Sans", 12, "bold")).pack(anchor="w")
 
-    kege_info = tk.Text(tab_kege, height=10, wrap="word", font=("Monospace", 9),
+    kege_info = tk.Text(tab_kege, height=12, wrap="word", font=("Monospace", 9),
                         state="disabled", background="#f7f7f7")
     kege_info.pack(fill="x", pady=(6, 4))
     kege_status = status_label(tab_kege)
@@ -1328,6 +1328,23 @@ def gui_main():
 
     ttk.Button(env_frame, text="Установить среды программирования",
                command=install_env).pack(anchor="w", pady=(6, 0))
+
+    office_frame = ttk.LabelFrame(tab_kege, text="Офисные программы", padding=8)
+    office_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(office_frame,
+              text="LibreOffice (Writer, Calc, Impress) и PDF-просмотрщик "
+                   "для работы с документами на экзамене.",
+              wraplength=780, foreground="#444444").pack(anchor="w")
+
+    def install_office():
+        names = ["libreoffice", "libreoffice-writer", "libreoffice-calc",
+                 "libreoffice-impress"]
+        result = privileged(["--apt-online", "|".join(names)])
+        handle_result(result, "Офисные программы установлены", kege_status)
+        refresh_kege()
+
+    ttk.Button(office_frame, text="Установить офисные программы (LibreOffice)",
+               command=install_office).pack(anchor="w", pady=(6, 0))
 
     ttk.Button(tab_kege, text="Проверить компоненты",
                command=refresh_kege).pack(anchor="w", pady=(6, 0))
@@ -1732,6 +1749,9 @@ def kege_status_text():
         ("Dev-C++", has("devcpp")),
         ("Free Pascal", has("fpc")),
         ("PyCharm", os.path.isdir("/opt/pycharm")),
+        ("LibreOffice", has("libreoffice") or _pkg_installed("libreoffice")),
+        ("R7-Office", has("r7-office") or _pkg_installed("r7-office")),
+        ("PDF-просмотрщик", has("foxitreader") or has("okular") or has("evince")),
     ]
     for name, present in checks:
         lines.append("%s: %s" % (name, "есть" if present else "нет"))
