@@ -841,6 +841,38 @@ def gui_main():
     notebook.add(tab_equip, text="Оборудование")
     tab_kege = ttk.Frame(notebook, padding=12)
     notebook.add(tab_kege, text="КЕГЭ")
+    kege_canvas = tk.Canvas(tab_kege, highlightthickness=0)
+    kege_scroll = ttk.Scrollbar(tab_kege, orient="vertical", command=kege_canvas.yview)
+    kege_body = ttk.Frame(kege_canvas)
+    kege_window = kege_canvas.create_window((0, 0), window=kege_body, anchor="nw")
+
+    def kege_update_scroll(_event=None):
+        height = kege_canvas.bbox("all")[3] if kege_canvas.bbox("all") else 0
+        kege_canvas.configure(scrollregion=(0, 0, kege_canvas.winfo_width(), height))
+
+    kege_body.bind("<Configure>", kege_update_scroll)
+
+    def kege_resize(event):
+        kege_canvas.itemconfigure(kege_window, width=event.width)
+        kege_update_scroll()
+
+    kege_canvas.bind("<Configure>", kege_resize)
+
+    def kege_wheel(event):
+        if getattr(event, "num", None) == 4 or getattr(event, "delta", 0) > 0:
+            kege_canvas.yview_scroll(-1, "units")
+        else:
+            kege_canvas.yview_scroll(1, "units")
+
+    kege_canvas.bind("<Enter>", lambda e: (kege_canvas.bind_all("<Button-4>", kege_wheel),
+                                           kege_canvas.bind_all("<Button-5>", kege_wheel),
+                                           kege_canvas.bind_all("<MouseWheel>", kege_wheel)))
+    kege_canvas.bind("<Leave>", lambda e: (kege_canvas.unbind_all("<Button-4>"),
+                                           kege_canvas.unbind_all("<Button-5>"),
+                                           kege_canvas.unbind_all("<MouseWheel>")))
+    kege_canvas.configure(yscrollcommand=kege_scroll.set)
+    kege_canvas.pack(side="left", fill="both", expand=True)
+    kege_scroll.pack(side="right", fill="y")
     ttk.Label(tab_host, text="Уникальное имя компьютера (hostname)",
               font=("Sans", 12, "bold")).pack(anchor="w")
     ttk.Label(tab_host, text=HINT, wraplength=700, foreground="#444444").pack(anchor="w", pady=(4, 8))
@@ -1295,13 +1327,13 @@ def gui_main():
     equip_status.pack(anchor="w", pady=(6, 0))
 
     # ----- вкладка «КЕГЭ»
-    ttk.Label(tab_kege, text="Программное обеспечение для КЕГЭ",
+    ttk.Label(kege_body, text="Программное обеспечение для КЕГЭ",
               font=("Sans", 12, "bold")).pack(anchor="w")
 
-    kege_info = tk.Text(tab_kege, height=12, wrap="word", font=("Monospace", 9),
+    kege_info = tk.Text(kege_body, height=12, wrap="word", font=("Monospace", 9),
                         state="disabled", background="#f7f7f7")
     kege_info.pack(fill="x", pady=(6, 4))
-    kege_status = status_label(tab_kege)
+    kege_status = status_label(kege_body)
     kege_status.pack(anchor="w")
 
     def refresh_kege():
@@ -1312,7 +1344,7 @@ def gui_main():
 
     root.after(700, refresh_kege)
 
-    env_frame = ttk.LabelFrame(tab_kege, text="Среды программирования", padding=8)
+    env_frame = ttk.LabelFrame(kege_body, text="Среды программирования", padding=8)
     env_frame.pack(fill="x", pady=(6, 0))
     ttk.Label(env_frame,
               text="Python 3, G++, GDB, Java (JDK 17), Code::Blocks, "
@@ -1329,7 +1361,7 @@ def gui_main():
     ttk.Button(env_frame, text="Установить среды программирования",
                command=install_env).pack(anchor="w", pady=(6, 0))
 
-    office_frame = ttk.LabelFrame(tab_kege, text="Офисные программы", padding=8)
+    office_frame = ttk.LabelFrame(kege_body, text="Офисные программы", padding=8)
     office_frame.pack(fill="x", pady=(6, 0))
     ttk.Label(office_frame,
               text="LibreOffice (Writer, Calc, Impress) и PDF-просмотрщик "
@@ -1343,10 +1375,17 @@ def gui_main():
         handle_result(result, "Офисные программы установлены", kege_status)
         refresh_kege()
 
+    def install_r7():
+        result = privileged(["--apt-online", "r7-office"])
+        handle_result(result, "R7-Office установлен", kege_status)
+        refresh_kege()
+
     ttk.Button(office_frame, text="Установить офисные программы (LibreOffice)",
                command=install_office).pack(anchor="w", pady=(6, 0))
+    ttk.Button(office_frame, text="Установить альтернативу (R7-Office)",
+               command=install_r7).pack(anchor="w", pady=(6, 0))
 
-    ttk.Button(tab_kege, text="Проверить компоненты",
+    ttk.Button(kege_body, text="Проверить компоненты",
                command=refresh_kege).pack(anchor="w", pady=(6, 0))
 
     # ----- вкладка «Прокси»
