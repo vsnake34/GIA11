@@ -1312,23 +1312,6 @@ def gui_main():
 
     root.after(700, refresh_kege)
 
-    station_frame = ttk.LabelFrame(tab_kege, text="Станция КЕГЭ", padding=8)
-    station_frame.pack(fill="x", pady=(6, 0))
-    ttk.Label(station_frame,
-              text="Установите пакет станции КЕГЭ (.deb), выданный ФЦТ/РЦОИ.",
-              wraplength=780, foreground="#444444").pack(anchor="w")
-
-    def install_station():
-        path = filedialog.askopenfilename(title="Выберите пакет станции КЕГЭ (.deb)",
-                                          filetypes=[("Пакет Debian", "*.deb")])
-        if path:
-            result = privileged(["--apt-install", path])
-            handle_result(result, "Станция КЕГЭ установлена", kege_status)
-            refresh_kege()
-
-    ttk.Button(station_frame, text="Установить станцию КЕГЭ (.deb)…",
-               command=install_station).pack(anchor="w", pady=(6, 0))
-
     env_frame = ttk.LabelFrame(tab_kege, text="Среды программирования", padding=8)
     env_frame.pack(fill="x", pady=(6, 0))
     ttk.Label(env_frame,
@@ -1753,20 +1736,6 @@ def kege_status_text():
     for name, present in checks:
         lines.append("%s: %s" % (name, "есть" if present else "нет"))
 
-    station = ""
-    for pattern in ("/opt/*KE*", "/opt/*kege*", "/opt/*EGE*", "/opt/*ege*"):
-        matches = glob.glob(pattern)
-        if matches:
-            station = matches[0]
-            break
-    if not station:
-        result = run(["dpkg-query", "-W", "-f", "${binary:Package} ${Status}\n"])
-        for line in result.stdout.splitlines():
-            if "kege" in line.lower() and "installed" in line:
-                station = line.split()[0]
-                break
-    lines.append("Станция КЕГЭ: " + (("найдена: " + station) if station
-                                     else "не обнаружена (установите .deb)"))
     return "\n".join(lines)
 
 
