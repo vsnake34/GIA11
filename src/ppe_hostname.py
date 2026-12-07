@@ -346,6 +346,11 @@ def validate_network(address, mask, gateway, dns_text):
     return str(ip), prefix, (str(gw) if gw else ""), dns
 
 
+def has_embedded(name):
+    """Есть ли в сборке встроенный файл драйвера."""
+    return bool(globals().get(name))
+
+
 def network_info_text(device):
     """Текущие настройки сети для выбранного интерфейса."""
     lines = ["Устройство: %s" % device]
@@ -1147,12 +1152,18 @@ def gui_main():
     scan_buttons2 = ttk.Frame(scan_frame)
     scan_buttons2.pack(fill="x", pady=(6, 0))
 
-    ttk.Button(scan_buttons, text="Установить Pantum",
-               command=install_pantum).pack(side="left")
-    ttk.Button(scan_buttons, text="Установить Panasonic",
-               command=install_panasonic).pack(side="left", padx=6)
+    if has_embedded("PANTUM_SANE_B64"):
+        ttk.Button(scan_buttons, text="Установить Pantum",
+                   command=install_pantum).pack(side="left")
+    if has_embedded("PANAKVS_B64"):
+        ttk.Button(scan_buttons, text="Установить Panasonic",
+                   command=install_panasonic).pack(side="left", padx=6)
     ttk.Button(scan_buttons, text="Поддержка Xerox",
                command=install_xerox).pack(side="left")
+    if not (has_embedded("PANTUM_SANE_B64") and has_embedded("PANAKVS_B64")):
+        ttk.Label(scan_buttons,
+                  text="Встроенных драйверов нет — используйте загрузку из интернета ниже.",
+                  foreground="#8a6d00").pack(side="left", padx=6)
     ttk.Button(scan_buttons2, text="Проверить сканеры",
                command=check_scanners).pack(side="left")
     ttk.Button(scan_buttons2, text="Настройка принтеров",
@@ -1668,6 +1679,9 @@ def _pkg_installed(name):
 
 def components_text():
     lines = []
+    embedded = has_embedded("PANTUM_SANE_B64") and has_embedded("PANAKVS_B64")
+    lines.append("Встроенные драйверы: " +
+                 ("есть" if embedded else "нет (загрузка из интернета)"))
     lines.append("Pantum M6550NW: " + ("драйвер установлен"
                                       if _pkg_installed("pantum-m6500-series-sane")
                                       else "драйвер не установлен"))
