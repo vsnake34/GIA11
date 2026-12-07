@@ -839,6 +839,8 @@ def gui_main():
     notebook.add(tab_host, text="Имя ПК")
     tab_equip = ttk.Frame(notebook, padding=12)
     notebook.add(tab_equip, text="Оборудование")
+    tab_kege = ttk.Frame(notebook, padding=12)
+    notebook.add(tab_kege, text="КЕГЭ")
     ttk.Label(tab_host, text="Уникальное имя компьютера (hostname)",
               font=("Sans", 12, "bold")).pack(anchor="w")
     ttk.Label(tab_host, text=HINT, wraplength=700, foreground="#444444").pack(anchor="w", pady=(4, 8))
@@ -1292,6 +1294,61 @@ def gui_main():
 
     equip_status.pack(anchor="w", pady=(6, 0))
 
+    # ----- вкладка «КЕГЭ»
+    ttk.Label(tab_kege, text="Программное обеспечение для КЕГЭ",
+              font=("Sans", 12, "bold")).pack(anchor="w")
+
+    kege_info = tk.Text(tab_kege, height=10, wrap="word", font=("Monospace", 9),
+                        state="disabled", background="#f7f7f7")
+    kege_info.pack(fill="x", pady=(6, 4))
+    kege_status = status_label(tab_kege)
+    kege_status.pack(anchor="w")
+
+    def refresh_kege():
+        kege_info.configure(state="normal")
+        kege_info.delete("1.0", "end")
+        kege_info.insert("end", kege_status_text())
+        kege_info.configure(state="disabled")
+
+    root.after(700, refresh_kege)
+
+    station_frame = ttk.LabelFrame(tab_kege, text="Станция КЕГЭ", padding=8)
+    station_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(station_frame,
+              text="Установите пакет станции КЕГЭ (.deb), выданный ФЦТ/РЦОИ.",
+              wraplength=780, foreground="#444444").pack(anchor="w")
+
+    def install_station():
+        path = filedialog.askopenfilename(title="Выберите пакет станции КЕГЭ (.deb)",
+                                          filetypes=[("Пакет Debian", "*.deb")])
+        if path:
+            result = privileged(["--apt-install", path])
+            handle_result(result, "Станция КЕГЭ установлена", kege_status)
+            refresh_kege()
+
+    ttk.Button(station_frame, text="Установить станцию КЕГЭ (.deb)…",
+               command=install_station).pack(anchor="w", pady=(6, 0))
+
+    env_frame = ttk.LabelFrame(tab_kege, text="Среды программирования", padding=8)
+    env_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(env_frame,
+              text="Python 3, G++, GDB, Java (JDK 17), Code::Blocks, "
+                   "Dev-C++, Free Pascal.",
+              wraplength=780, foreground="#444444").pack(anchor="w")
+
+    def install_env():
+        names = ["python3", "g++", "gdb", "openjdk-17-jdk", "codeblocks",
+                 "devcpp", "fpc"]
+        result = privileged(["--apt-online", "|".join(names)])
+        handle_result(result, "Среды программирования установлены", kege_status)
+        refresh_kege()
+
+    ttk.Button(env_frame, text="Установить среды программирования",
+               command=install_env).pack(anchor="w", pady=(6, 0))
+
+    ttk.Button(tab_kege, text="Проверить компоненты",
+               command=refresh_kege).pack(anchor="w", pady=(6, 0))
+
     # ----- вкладка «Прокси»
     tab_proxy = ttk.Frame(notebook, padding=12)
     notebook.add(tab_proxy, text="Прокси")
@@ -1675,6 +1732,42 @@ def save_touchpad_xorg():
 def _pkg_installed(name):
     result = run(["dpkg-query", "-W", "-f", "${Status}", name])
     return result.stdout.strip() == "install ok installed"
+
+
+def kege_status_text():
+    """Состояние компонентов КЕГЭ."""
+    def has(command):
+        return shutil.which(command) is not None
+
+    lines = ["Компоненты для КЕГЭ:"]
+    checks = [
+        ("Python 3", has("python3")),
+        ("G++", has("g++")),
+        ("GDB", has("gdb")),
+        ("Java (javac)", has("javac")),
+        ("Code::Blocks", has("codeblocks")),
+        ("Dev-C++", has("devcpp")),
+        ("Free Pascal", has("fpc")),
+        ("PyCharm", os.path.isdir("/opt/pycharm")),
+    ]
+    for name, present in checks:
+        lines.append("%s: %s" % (name, "есть" if present else "нет"))
+
+    station = ""
+    for pattern in ("/opt/*KE*", "/opt/*kege*", "/opt/*EGE*", "/opt/*ege*"):
+        matches = glob.glob(pattern)
+        if matches:
+            station = matches[0]
+            break
+    if not station:
+        result = run(["dpkg-query", "-W", "-f", "${binary:Package} ${Status}\n"])
+        for line in result.stdout.splitlines():
+            if "kege" in line.lower() and "installed" in line:
+                station = line.split()[0]
+                break
+    lines.append("Станция КЕГЭ: " + (("найдена: " + station) if station
+                                     else "не обнаружена (установите .deb)"))
+    return "\n".join(lines)
 
 
 def components_text():
