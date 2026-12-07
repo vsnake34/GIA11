@@ -1056,13 +1056,51 @@ def gui_main():
     ttk.Button(wifi_buttons, text="Подключить", command=connect_wifi).pack(side="right")
 
     # ----- вкладка «Оборудование» (создана второй вкладкой)
-    ttk.Label(tab_equip, text="Оборудование и ПО для ППЭ",
+    canvas = tk.Canvas(tab_equip, highlightthickness=0)
+    scrollbar = ttk.Scrollbar(tab_equip, orient="vertical", command=canvas.yview)
+    content = ttk.Frame(canvas)
+    window = canvas.create_window((0, 0), window=content, anchor="nw")
+    def update_scrollregion(_event=None):
+        height = canvas.bbox("all")[3] if canvas.bbox("all") else 0
+        canvas.configure(scrollregion=(0, 0, canvas.winfo_width(), height))
+
+    content.bind("<Configure>", update_scrollregion)
+
+    def resize_content(event):
+        canvas.itemconfigure(window, width=event.width)
+        update_scrollregion()
+
+    canvas.bind("<Configure>", resize_content)
+
+    def on_wheel(event):
+        if getattr(event, "num", None) == 4 or getattr(event, "delta", 0) > 0:
+            canvas.yview_scroll(-1, "units")
+        else:
+            canvas.yview_scroll(1, "units")
+
+    def bind_wheel(_event):
+        canvas.bind_all("<Button-4>", on_wheel)
+        canvas.bind_all("<Button-5>", on_wheel)
+        canvas.bind_all("<MouseWheel>", on_wheel)
+
+    def unbind_wheel(_event):
+        canvas.unbind_all("<Button-4>")
+        canvas.unbind_all("<Button-5>")
+        canvas.unbind_all("<MouseWheel>")
+
+    canvas.bind("<Enter>", bind_wheel)
+    canvas.bind("<Leave>", unbind_wheel)
+    canvas.configure(yscrollcommand=scrollbar.set)
+    canvas.pack(side="left", fill="both", expand=True)
+    scrollbar.pack(side="right", fill="y")
+
+    ttk.Label(content, text="Оборудование и ПО для ППЭ",
               font=("Sans", 12, "bold")).pack(anchor="w")
 
-    equip_info = tk.Text(tab_equip, height=6, wrap="word", font=("Monospace", 9),
+    equip_info = tk.Text(content, height=6, wrap="word", font=("Monospace", 9),
                          state="disabled", background="#f7f7f7")
     equip_info.pack(fill="x", pady=(6, 4))
-    equip_status = status_label(tab_equip)
+    equip_status = status_label(content)
 
     def refresh_equip():
         equip_info.configure(state="normal")
@@ -1072,7 +1110,7 @@ def gui_main():
 
     root.after(600, refresh_equip)
 
-    scan_frame = ttk.LabelFrame(tab_equip, text="Сканеры и принтеры", padding=8)
+    scan_frame = ttk.LabelFrame(content, text="Сканеры и принтеры", padding=8)
     scan_frame.pack(fill="x", pady=(4, 0))
     scan_buttons = ttk.Frame(scan_frame)
     scan_buttons.pack(fill="x")
@@ -1120,7 +1158,7 @@ def gui_main():
     ttk.Button(scan_buttons2, text="Настройка принтеров",
                command=printer_settings).pack(side="left", padx=6)
 
-    touch_frame = ttk.LabelFrame(tab_equip, text="Тачпад (Гравитон Н15И)", padding=8)
+    touch_frame = ttk.LabelFrame(content, text="Тачпад (Гравитон Н15И)", padding=8)
     touch_frame.pack(fill="x", pady=(6, 0))
     ttk.Label(touch_frame,
               text="Исправляет перепутанные кнопки и тапы тачпада ALPS 0911:5288 "
@@ -1141,7 +1179,7 @@ def gui_main():
     ttk.Button(touch_buttons, text="Исправить тачпад",
                command=fix_touchpad).pack(side="left")
 
-    online_frame = ttk.LabelFrame(tab_equip, text="Загрузка драйверов из интернета",
+    online_frame = ttk.LabelFrame(content, text="Загрузка драйверов из интернета",
                                    padding=8)
     online_frame.pack(fill="x", pady=(6, 0))
     ttk.Label(online_frame,
@@ -1191,7 +1229,7 @@ def gui_main():
     ttk.Button(online_buttons, text="Xerox (репозиторий)",
                command=online_xerox).pack(side="left")
 
-    csp_frame = ttk.LabelFrame(tab_equip, text="КриптоПро CSP", padding=8)
+    csp_frame = ttk.LabelFrame(content, text="КриптоПро CSP", padding=8)
     csp_frame.pack(fill="x", pady=(6, 0))
     csp_buttons = ttk.Frame(csp_frame)
     csp_buttons.pack(fill="x")
@@ -1216,7 +1254,7 @@ def gui_main():
     ttk.Button(csp_buttons, text="Проверить считыватели",
                command=check_readers).pack(side="left", padx=6)
 
-    gia_frame = ttk.LabelFrame(tab_equip, text="АРМ ГИА-11", padding=8)
+    gia_frame = ttk.LabelFrame(content, text="АРМ ГИА-11", padding=8)
     gia_frame.pack(fill="x", pady=(6, 0))
     gia_buttons = ttk.Frame(gia_frame)
     gia_buttons.pack(fill="x")
@@ -1464,6 +1502,13 @@ def gui_main():
         else:
             detail = (result.stdout or result.stderr).strip().replace("ERROR\t", "")
             label.configure(text=detail or "Ошибка", foreground="#b00020")
+
+    for index, arg in enumerate(sys.argv):
+        if arg == "--tab" and index + 1 < len(sys.argv):
+            try:
+                notebook.select(int(sys.argv[index + 1]))
+            except Exception:  # noqa: BLE001
+                pass
 
     root.mainloop()
 
