@@ -833,7 +833,6 @@ def gui_main():
     bottom.pack(side="bottom", fill="x")
 
     busy_frame = ttk.Frame(root, padding=(12, 4, 12, 0))
-    busy_frame.pack(fill="x")
     busy_label = ttk.Label(busy_frame, text="", foreground="#555555")
     busy_label.pack(side="left")
     busy_bar = ttk.Progressbar(busy_frame, mode="indeterminate", length=220)
@@ -1653,6 +1652,8 @@ def gui_main():
     ttk.Button(bottom, text="Закрыть", command=root.destroy).pack(side="right")
 
     def busy_start(text):
+        if not busy_frame.winfo_manager():
+            busy_frame.pack(fill="x", before=notebook)
         busy_label.configure(text=text)
         busy_bar.start(10)
         root.update_idletasks()
@@ -1660,6 +1661,7 @@ def gui_main():
     def busy_stop():
         busy_bar.stop()
         busy_label.configure(text="")
+        busy_frame.pack_forget()
 
     def run_in_thread(text, work, done, failed=None):
         busy_start(text)
