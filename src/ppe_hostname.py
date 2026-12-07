@@ -40,7 +40,7 @@ except OSError:
     pass
 
 
-APP_TITLE = "АРМ ППЭ — настройка рабочего места"
+APP_TITLE = "Настройка АРМ ППЭ"
 DEFAULT_HOSTS = "/etc/hosts"
 INSTALLED_HELPER = "/usr/local/bin/ppe-hostname"
 DESKTOP_PATH = "/usr/share/applications/ppe-hostname.desktop"
@@ -80,7 +80,7 @@ HINT = ("Имя должно быть уникальным на всю экза�
 
 DESKTOP_ENTRY = """[Desktop Entry]
 Type=Application
-Name=АРМ ППЭ — настройка рабочего места
+Name=Настройка АРМ ППЭ
 Comment=Имя ПК, статический IP, прокси и сертификат ЕСПД
 Exec=/usr/local/bin/ppe-hostname
 Icon=preferences-system
