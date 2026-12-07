@@ -1,0 +1,15 @@
+# Проприетарные драйверы и установщики — не публикуются
+drivers/
+*.deb
+*.rpm
+
+# Сборка
+build/
+ppe-hostname
+src/driver_blobs.py
+src/driver_blobs.generated.py
+__pycache__/
+*.pyc
+
+# Внутренние документы
+*.docx

@@ -1,0 +1,1590 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""АРМ ППЭ: настройка рабочего места (hostname, IP, прокси, сертификат).
+
+Один исполняемый ELF-файл (см. launcher.c / build.sh): внутри — этот
+Python-код. Приложение с вкладками:
+  * Имя ПК     — уникальный hostname и запись в /etc/hosts;
+  * Сеть (IP)  — статический адрес/шлюз/DNS 95.167.167.95, .96 и MTU 1500;
+  * Прокси     — 10.0.<код региона>.52:3128, системные настройки и /etc/environment;
+  * Сертификат — корневой сертификат ЕСПД: системное хранилище + NSS (Chromium/Firefox).
+
+Все привилегированные действия выполняются через pkexec (резерв — sudo + zenity),
+терминал не требуется.
+"""
+
+import glob
+import ipaddress
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+try:
+    from driver_blobs import *  # noqa: F401,F403
+except Exception:  # noqa: BLE001 - во встроенном варианте константы уже определены
+    pass
+
+
+# Временный файл исходника, созданный ELF-лаунчером: удаляем после запуска
+try:
+    _temp_source = os.environ.get("PPE_TEMP")
+    if _temp_source:
+        os.unlink(_temp_source)
+except OSError:
+    pass
+
+
+APP_TITLE = "АРМ ППЭ — настройка рабочего места"
+DEFAULT_HOSTS = "/etc/hosts"
+INSTALLED_HELPER = "/usr/local/bin/ppe-hostname"
+DESKTOP_PATH = "/usr/share/applications/ppe-hostname.desktop"
+NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+CERT_URL = "https://espd.wifi.rt.ru/docs/ca-root.crt"
+
+# Корневой сертификат ЕСПД (ca-root.crt), встроен на случай отсутствия сети
+CERT_B64 = """LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUN3VENDQWlLZ0F3SUJBZ0lKQUkzTWwxMTdu
+L1g2TUFvR0NDcUdTTTQ5QkFNRE1Ia3hDekFKQmdOVkJBWVQKQWxKVk1Sd3dHZ1lEVlFRSURCTTNP
+Q0JUWVdsdWRDQlFaWFJsY25OaWRYSm5NUTh3RFFZRFZRUUhEQVpOYjNOagpiM2N4R2pBWUJnTlZC
+QW9NRVZCS1UwTWdJbEp2YzNSbGJHVmpiMjBpTVI4d0hRWURWUVFEREJaRFFTQlNiMjkwCklGTnZZ
+MmxoYkNCUFltcGxZM1J6TUI0WERURTVNVEV3TmpBeE5UQTBOVm9YRFRJNU1URXdNekF4TlRBME5W
+b3cKZVRFTE1Ba0dBMVVFQmhNQ1VsVXhIREFhQmdOVkJBZ01FemM0SUZOaGFXNTBJRkJsZEdWeWMy
+SjFjbWN4RHpBTgpCZ05WQkFjTUJrMXZjMk52ZHpFYU1CZ0dBMVVFQ2d3UlVFcFRReUFpVW05emRH
+VnNaV052YlNJeEh6QWRCZ05WCkJBTU1Ga05CSUZKdmIzUWdVMjlqYVdGc0lFOWlhbVZqZEhNd2da
+c3dFQVlIS29aSXpqMENBUVlGSzRFRUFDTUQKZ1lZQUJBRWJLeG9DdVpQcE1tQUZOSUUzTGovcjN6
+aHozdU53cm9CMlozYWJFS1BJeE9yMDM0cWsydmlQNkdTNgpkR0s3ZVBPNXFnQmpCZ1VZOHZZR1Vq
+cHZxR2FENmdEMTI2RkFzRWExUHhuVm8rTlczVW80aWl4V09SYmtoOStlCkpURHY5TnRjSVYxeUc3
+d3NMWFZRSjBsOXhUb1R6WlRtd0o0VDdUb0pwU0RvY2thdEc5Y0pwS05RTUU0d0hRWUQKVlIwT0JC
+WUVGTENGRC9ERk1hem1pY0VQT2JsR20zaXpXR3hCTUI4R0ExVWRJd1FZTUJhQUZMQ0ZEL0RGTWF6
+bQppY0VQT2JsR20zaXpXR3hCTUF3R0ExVWRFd1FGTUFNQkFmOHdDZ1lJS29aSXpqMEVBd01EZ1l3
+QU1JR0lBa0lCCkxGcThkbm1xdkJRbDdkTSsrV21seERPNlZ0bmM2MDJWdHNSc1ZmSTZ3WUpkeTlv
+MzRhamt4cjAyZkZxWXNtVWgKTi8wSFlJVUprYmwvM1ArL2RmbGUraDhDUWdFOE1DRE9GUG53Y09R
+SHR4Ly9hT0FEdjRrdjNpZDdwTDMya09JSgpERnhWbEhhU3dkRUhiOVpEM3piVGpsYUpkaU9FdDBm
+VzViSDI0cHNtcUs1YVlzU092UT09Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K"""
+DNS_DEFAULT = "95.167.167.95, 95.167.167.96"
+BYPASS_DEFAULT = ("localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,"
+                  "192.168.0.0/16,*.local")
+HINT = ("Имя должно быть уникальным на всю экзаменационную сеть: латинские "
+        "строчные буквы, цифры и дефис, например ppe77-01.")
+
+DESKTOP_ENTRY = """[Desktop Entry]
+Type=Application
+Name=АРМ ППЭ — настройка рабочего места
+Comment=Имя ПК, статический IP, прокси и сертификат ЕСПД
+Exec=/usr/local/bin/ppe-hostname
+Icon=preferences-system
+Terminal=false
+Categories=System;Settings;
+Keywords=hostname;ip;proxy;сертификат;ППЭ;
+"""
+
+REGIONS = [
+    (1, "Республика Адыгея"), (2, "Республика Башкортостан"),
+    (3, "Республика Бурятия"), (4, "Республика Алтай"),
+    (5, "Республика Дагестан"), (6, "Республика Ингушетия"),
+    (7, "Кабардино-Балкарская Республика"), (8, "Республика Калмыкия"),
+    (9, "Карачаево-Черкесская Республика"), (10, "Республика Карелия"),
+    (11, "Республика Коми"), (12, "Республика Марий Эл"),
+    (13, "Республика Мордовия"), (14, "Республика Саха (Якутия)"),
+    (15, "Республика Северная Осетия — Алания"), (16, "Республика Татарстан"),
+    (17, "Республика Тыва"), (18, "Удмуртская Республика"),
+    (19, "Республика Хакасия"), (21, "Чувашская Республика"),
+    (22, "Алтайский край"), (23, "Краснодарский край"),
+    (24, "Красноярский край"), (25, "Приморский край"),
+    (26, "Ставропольский край"), (27, "Хабаровский край"),
+    (28, "Амурская область"), (29, "Архангельская область"),
+    (30, "Астраханская область"), (31, "Белгородская область"),
+    (32, "Брянская область"), (33, "Владимирская область"),
+    (34, "Волгоградская область"), (35, "Вологодская область"),
+    (36, "Воронежская область"), (37, "Ивановская область"),
+    (38, "Иркутская область"), (39, "Калининградская область"),
+    (40, "Калужская область"), (41, "Камчатский край"),
+    (42, "Кемеровская область"), (43, "Кировская область"),
+    (44, "Костромская область"), (45, "Курганская область"),
+    (46, "Курская область"), (47, "Ленинградская область"),
+    (48, "Липецкая область"), (49, "Магаданская область"),
+    (50, "Московская область"), (51, "Мурманская область"),
+    (52, "Нижегородская область"), (53, "Новгородская область"),
+    (54, "Новосибирская область"), (55, "Омская область"),
+    (56, "Оренбургская область"), (57, "Орловская область"),
+    (58, "Пензенская область"), (59, "Пермский край"),
+    (60, "Псковская область"), (61, "Ростовская область"),
+    (62, "Рязанская область"), (63, "Самарская область"),
+    (64, "Саратовская область"), (65, "Сахалинская область"),
+    (66, "Свердловская область"), (67, "Смоленская область"),
+    (68, "Тамбовская область"), (69, "Тверская область"),
+    (70, "Томская область"), (71, "Тульская область"),
+    (72, "Тюменская область"), (73, "Ульяновская область"),
+    (74, "Челябинская область"), (75, "Забайкальский край"),
+    (76, "Ярославская область"), (77, "г. Москва"),
+    (78, "г. Санкт-Петербург"), (79, "Еврейская автономная область"),
+    (80, "Донецкая Народная Республика"), (81, "Луганская Народная Республика"),
+    (82, "Республика Крым"), (83, "Ненецкий автономный округ"),
+    (84, "Херсонская область"), (85, "Запорожская область"),
+    (86, "Ханты-Мансийский автономный округ — Югра"),
+    (87, "Чукотский автономный округ"),
+    (89, "Ямало-Ненецкий автономный округ"), (92, "г. Севастополь"),
+    (95, "Чеченская Республика"),
+]
+
+
+def run(cmd, **kwargs):
+    kwargs.setdefault("stdin", subprocess.DEVNULL)
+    kwargs.setdefault("timeout", 120)
+    return subprocess.run(cmd, capture_output=True, text=True, **kwargs)
+
+
+def current_hostname():
+    result = run(["hostname"])
+    return result.stdout.strip() if result.returncode == 0 else "(неизвестно)"
+
+
+def is_installed():
+    return os.path.exists(INSTALLED_HELPER)
+
+
+def self_path():
+    return os.environ.get("PPE_SELF") or os.path.abspath(sys.argv[0])
+
+
+def _askpass():
+    fd, path = tempfile.mkstemp(prefix="ppe-askpass-", suffix=".sh")
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write('#!/bin/sh\nexec zenity --password '
+                     '--title="АРМ ППЭ: пароль администратора"\n')
+    os.chmod(path, 0o700)
+    return path
+
+
+def privileged(extra_args):
+    """Выполнить helper от root: pkexec, иначе sudo + zenity."""
+    args = list(extra_args)
+    if args and args[0] == "--install":
+        target = self_path()
+    else:
+        target = INSTALLED_HELPER if is_installed() else self_path()
+    command = [target] + args
+
+    pkexec_result = None
+    try:
+        pkexec_result = subprocess.run(["pkexec"] + command,
+                                       capture_output=True, text=True)
+        if pkexec_result.returncode == 126:
+            return pkexec_result
+        if pkexec_result.returncode not in (127, 128):
+            return pkexec_result
+    except FileNotFoundError:
+        pkexec_result = None
+
+    askpass = _askpass()
+    try:
+        env = dict(os.environ, SUDO_ASKPASS=askpass)
+        return subprocess.run(["sudo", "-A"] + command,
+                              capture_output=True, text=True, env=env)
+    except FileNotFoundError:
+        if pkexec_result is not None:
+            return pkexec_result
+        raise
+    finally:
+        try:
+            os.unlink(askpass)
+        except OSError:
+            pass
+
+
+# ------------------------------------------------------------------ hostname
+
+def read_text(path):
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return handle.read()
+
+
+def build_plan(old_name, new_name, hosts_path):
+    lines = read_text(hosts_path).splitlines()
+    out, changes = [], []
+    have_127 = False
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            out.append(line)
+            continue
+        parts = stripped.split()
+        address, names = parts[0], parts[1:]
+        if address == "127.0.1.1":
+            have_127 = True
+            new_line = "127.0.1.1\t" + new_name
+            if stripped != new_line:
+                changes.append((line, new_line))
+            out.append(new_line)
+            continue
+        if old_name and old_name in names:
+            seen, new_names = set(), []
+            for name in names:
+                candidate = new_name if name == old_name else name
+                if candidate not in seen:
+                    seen.add(candidate)
+                    new_names.append(candidate)
+            new_line = address + "\t" + " ".join(new_names)
+            if new_line != line:
+                changes.append((line, new_line))
+            out.append(new_line)
+            continue
+        out.append(line)
+    if not have_127:
+        new_line = "127.0.1.1\t" + new_name
+        changes.append(("(строка отсутствует)", new_line))
+        out.append(new_line)
+    return "\n".join(out) + "\n", changes
+
+
+def save_hosts(hosts_path, content):
+    directory = os.path.dirname(os.path.abspath(hosts_path)) or "."
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".hosts-", text=True)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        shutil.copymode(hosts_path, tmp_path)
+        os.replace(tmp_path, hosts_path)
+    finally:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+
+
+def apply_hostname(new_name):
+    old_name = current_hostname()
+    content, changes = build_plan(old_name, new_name, DEFAULT_HOSTS)
+    backup = "/etc/hosts.bak-" + time.strftime("%Y%m%d-%H%M%S")
+    shutil.copy2(DEFAULT_HOSTS, backup)
+    save_hosts(DEFAULT_HOSTS, content)
+    result = run(["hostnamectl", "set-hostname", new_name])
+    if result.returncode != 0:
+        fallback = run(["hostname", new_name])
+        if fallback.returncode != 0:
+            raise RuntimeError((result.stderr or fallback.stderr or "").strip())
+    return old_name, changes, backup
+
+
+# --------------------------------------------------------------------- сеть
+
+def network_devices(types=("ethernet", "wifi")):
+    result = run(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"])
+    devices = []
+    for line in result.stdout.splitlines():
+        parts = line.split(":")
+        if len(parts) >= 3 and parts[1] in types and parts[2] != "unmanaged":
+            devices.append(parts[0])
+    return devices
+
+
+def ethernet_devices():
+    return network_devices(("ethernet",))
+
+
+def wifi_devices():
+    return network_devices(("wifi",))
+
+
+def wifi_networks(device):
+    result = run(["nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi",
+                  "list", "ifname", device, "--rescan", "yes"])
+    best = {}
+    for line in result.stdout.splitlines():
+        parts = line.split(":")
+        if len(parts) < 3:
+            continue
+        ssid, signal, security = ":".join(parts[:-2]), parts[-2], parts[-1]
+        try:
+            signal_value = int(signal)
+        except ValueError:
+            signal_value = 0
+        if ssid not in best or signal_value > best[ssid][0]:
+            best[ssid] = (signal_value, security)
+    return sorted(((ssid, value[0], value[1]) for ssid, value in best.items()),
+                  key=lambda item: -item[1])
+
+
+def connection_for_device(device):
+    result = run(["nmcli", "-t", "-f", "GENERAL.CONNECTION", "device", "show", device])
+    for line in result.stdout.splitlines():
+        if line.startswith("GENERAL.CONNECTION:"):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+
+def mask_to_prefix(mask):
+    try:
+        return ipaddress.IPv4Network("0.0.0.0/" + mask.strip()).prefixlen
+    except ValueError:
+        pass
+    if mask.strip().isdigit():
+        value = int(mask.strip())
+        if 0 <= value <= 32:
+            return value
+    raise ValueError("Маска должна быть вида 255.255.255.0 или 24")
+
+
+def validate_network(address, mask, gateway, dns_text):
+    ip = ipaddress.IPv4Address(address.strip())
+    prefix = mask_to_prefix(mask)
+    network = ipaddress.IPv4Network("%s/%d" % (ip, prefix), strict=False)
+    gw = ipaddress.IPv4Address(gateway.strip()) if gateway.strip() else None
+    if gw is not None and gw not in network:
+        raise ValueError("Шлюз %s не входит в подсеть %s" % (gw, network))
+    dns = [item.strip() for item in re.split(r"[,\s]+", dns_text) if item.strip()]
+    for item in dns:
+        ipaddress.IPv4Address(item)
+    return str(ip), prefix, (str(gw) if gw else ""), dns
+
+
+def network_info_text(device):
+    """Текущие настройки сети для выбранного интерфейса."""
+    lines = ["Устройство: %s" % device]
+    state = connection = ""
+    result = run(["nmcli", "-t", "-f", "GENERAL.STATE,GENERAL.CONNECTION",
+                  "device", "show", device])
+    for line in result.stdout.splitlines():
+        if line.startswith("GENERAL.STATE:"):
+            state = line.split(":", 1)[1].strip()
+        elif line.startswith("GENERAL.CONNECTION:"):
+            connection = line.split(":", 1)[1].strip()
+    lines.append("Состояние: %s" % (state or "—"))
+    lines.append("Соединение: %s" % (connection or "—"))
+    profile = {}
+    if connection:
+        result = run(["nmcli", "-t", "-f",
+                      "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns",
+                      "connection", "show", connection])
+        for line in result.stdout.splitlines():
+            if ":" in line:
+                key, value = line.split(":", 1)
+                profile[key] = value
+
+    live = {}
+    result = run(["nmcli", "-t", "-f", "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS",
+                  "device", "show", device])
+    for line in result.stdout.splitlines():
+        key, _, value = line.partition(":")
+        if key.startswith("IP4.ADDRESS"):
+            live.setdefault("address", value)
+        elif key == "IP4.GATEWAY":
+            live["gateway"] = value
+        elif key.startswith("IP4.DNS"):
+            live.setdefault("dns", []).append(value)
+
+    if connection:
+        lines.append("Метод IPv4: %s" % (profile.get("ipv4.method") or "—"))
+    address = live.get("address") or profile.get("ipv4.addresses") or "—"
+    gateway = live.get("gateway") or profile.get("ipv4.gateway") or "—"
+    dns = ", ".join(live.get("dns", [])) or profile.get("ipv4.dns") or "—"
+    lines.append("Адрес: %s" % address)
+    lines.append("Шлюз: %s" % gateway)
+    lines.append("DNS: %s" % dns)
+    mtu = ""
+    try:
+        mtu = read_text("/sys/class/net/%s/mtu" % device).strip()
+    except OSError:
+        pass
+    lines.append("MTU: %s" % (mtu or "—"))
+    return "\n".join(lines)
+
+
+def net_commands(device, address, gw, dns, mtu):
+    if isinstance(dns, str):
+        dns = [item for item in re.split(r"[,\s]+", dns) if item]
+    name = connection_for_device(device)
+    if not name:
+        raise RuntimeError("Не найдено соединение для интерфейса " + device)
+    command = ["nmcli", "connection", "modify", name,
+               "ipv4.method", "manual",
+               "ipv4.addresses", address]
+    if gw:
+        command += ["ipv4.gateway", gw]
+    if dns:
+        # nmcli ожидает список DNS через пробел, а не через запятую
+        command += ["ipv4.dns", " ".join(dns)]
+    command += ["ipv4.ignore-auto-dns", "yes", "ipv6.method", "ignore"]
+    if mtu:
+        command += ["802-3-ethernet.mtu", str(mtu)]
+    return name, [command, ["nmcli", "connection", "up", name]]
+
+
+def apply_network(device, address, gw, dns, mtu):
+    name, commands = net_commands(device, address, gw, dns, mtu)
+    for command in commands:
+        result = run(command)
+        if result.returncode != 0:
+            raise RuntimeError((result.stderr or result.stdout or "").strip())
+    return name
+
+
+def apply_dhcp(device):
+    name = connection_for_device(device)
+    if not name:
+        raise RuntimeError("Не найдено соединение для интерфейса " + device)
+    for command in (
+            ["nmcli", "connection", "modify", name,
+             "ipv4.method", "auto", "ipv4.addresses", "",
+             "ipv4.gateway", "", "ipv4.dns", "", "ipv4.ignore-auto-dns", "no"],
+            ["nmcli", "connection", "up", name]):
+        result = run(command)
+        if result.returncode != 0:
+            raise RuntimeError((result.stderr or result.stdout or "").strip())
+    return name
+
+
+# ------------------------------------------------------------------- прокси
+
+def proxy_host_for_region(code):
+    return "10.0.%d.52" % int(code)
+
+
+def proxy_gsettings_commands(host, port, bypass):
+    items = [item.strip() for item in re.split(r"[,\s]+", bypass) if item.strip()]
+    if "localhost" not in items:
+        items.insert(0, "localhost")
+    gvariant = "[" + ",".join("'%s'" % item.replace("'", "") for item in items) + "]"
+    commands = [
+        ["gsettings", "set", "org.gnome.system.proxy", "mode", "manual"],
+        ["gsettings", "set", "org.gnome.system.proxy", "ignore-hosts", gvariant],
+    ]
+    for scheme in ("http", "https", "ftp"):
+        commands += [
+            ["gsettings", "set", "org.gnome.system.proxy." + scheme, "host", host],
+            ["gsettings", "set", "org.gnome.system.proxy." + scheme, "port", str(port)],
+        ]
+    return commands
+
+
+def apply_proxy_user(host, port, bypass):
+    errors = []
+    for command in proxy_gsettings_commands(host, port, bypass):
+        result = run(command)
+        if result.returncode != 0:
+            errors.append((result.stderr or "").strip())
+    if shutil.which("kwriteconfig5"):
+        url = "http://%s:%s" % (host, port)
+        for key, value in (("ProxyType", "1"), ("httpProxy", url),
+                           ("httpsProxy", url), ("ftpProxy", url),
+                           ("NoProxyFor", bypass)):
+            run(["kwriteconfig5", "--file", "kioslaverc",
+                 "--group", "Proxy Settings", "--key", key, value])
+    return errors
+
+
+def disable_proxy_user():
+    run(["gsettings", "set", "org.gnome.system.proxy", "mode", "none"])
+    if shutil.which("kwriteconfig5"):
+        run(["kwriteconfig5", "--file", "kioslaverc",
+             "--group", "Proxy Settings", "--key", "ProxyType", "0"])
+
+
+ENV_BEGIN = "# >>> ESPD proxy (ppe-hostname) >>>"
+ENV_END = "# <<< ESPD proxy (ppe-hostname) <<<"
+
+
+def write_env_proxy(host, port, bypass):
+    proxy = "http://%s:%s" % (host, port)
+    lines = [ENV_BEGIN,
+             "http_proxy=" + proxy, "https_proxy=" + proxy, "ftp_proxy=" + proxy,
+             "HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy, "FTP_PROXY=" + proxy,
+             "no_proxy=" + bypass, "NO_PROXY=" + bypass, ENV_END]
+    path = "/etc/environment"
+    text = read_text(path) if os.path.exists(path) else ""
+    text = re.sub(re.escape(ENV_BEGIN) + r".*?" + re.escape(ENV_END) + r"\n?",
+                  "", text, flags=re.S)
+    text = text.rstrip("\n")
+    if text:
+        text += "\n"
+    text += "\n".join(lines) + "\n"
+    shutil.copy2(path, path + ".bak-" + time.strftime("%Y%m%d-%H%M%S"))
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def remove_env_proxy():
+    path = "/etc/environment"
+    if not os.path.exists(path):
+        return
+    text = read_text(path)
+    text = re.sub(re.escape(ENV_BEGIN) + r".*?" + re.escape(ENV_END) + r"\n?",
+                  "", text, flags=re.S)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+# -------------------------------------------------------------- сертификаты
+
+def builtin_certificate():
+    """Достаёт встроенный сертификат во временный файл."""
+    import base64 as _b64
+    data = _b64.b64decode(CERT_B64)
+    fd, path = tempfile.mkstemp(prefix="espd-builtin-", suffix=".crt")
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+    return path
+
+
+def cert_subject(path):
+    result = run(["openssl", "x509", "-in", path, "-noout",
+                  "-subject", "-issuer", "-fingerprint", "-sha256", "-dates"])
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def download_certificate(url, destination, timeout=15, direct=False):
+    """direct=True — игнорировать переменные http(s)_proxy."""
+    request = urllib.request.Request(url, headers={"User-Agent": "ppe-hostname"})
+    handler = urllib.request.ProxyHandler({}) if direct else urllib.request.ProxyHandler()
+    opener = urllib.request.build_opener(handler)
+    with opener.open(request, timeout=timeout) as response:
+        data = response.read()
+    if b"BEGIN CERTIFICATE" not in data:
+        raise RuntimeError("По адресу нет PEM-сертификата")
+    with open(destination, "wb") as handle:
+        handle.write(data)
+    return destination
+
+
+def _nss_add(certutil, database, path):
+    try:
+        result = run([certutil, "-A", "-n", "ESPD Root CA", "-t", "C,,",
+                      "-i", path, "-d", "sql:" + database], timeout=25)
+        return result.returncode == 0, (result.stderr or "").strip()
+    except subprocess.TimeoutExpired:
+        return False, "таймаут certutil"
+
+
+def install_cert_user(path):
+    messages = []
+    certutil = shutil.which("certutil")
+    if not certutil:
+        return ["certutil не найден — установка в Chromium/Firefox пропущена"]
+    database = os.path.expanduser("~/.pki/nssdb")
+    os.makedirs(database, exist_ok=True)
+    if not os.path.exists(os.path.join(database, "cert9.db")):
+        try:
+            run([certutil, "-N", "--empty-password", "-d", "sql:" + database],
+                timeout=25)
+        except subprocess.TimeoutExpired:
+            return ["Не удалось создать NSS-базу: таймаут certutil"]
+    ok, error = _nss_add(certutil, database, path)
+    messages.append("Chromium/Electron: " + ("добавлен" if ok else (error or "ошибка")))
+    for profile in glob.glob(os.path.expanduser("~/.mozilla/firefox/*/cert9.db")):
+        directory = os.path.dirname(profile)
+        ok, error = _nss_add(certutil, directory, path)
+        messages.append("Firefox %s: %s" % (
+            os.path.basename(directory), "добавлен" if ok else (error or "ошибка")))
+    return messages
+
+
+def install_cert_system(path):
+    target = "/usr/local/share/ca-certificates/espd-ca.crt"
+    shutil.copy2(path, target)
+    os.chmod(target, 0o644)
+    result = run(["/usr/sbin/update-ca-certificates"])
+    if result.returncode != 0:
+        raise RuntimeError((result.stderr or result.stdout or "").strip())
+    return target
+
+
+def write_embedded(b64_text, filename):
+    """Материализует встроенный файл во временный каталог."""
+    import base64 as _b64
+    fd, path = tempfile.mkstemp(prefix="ppe-", suffix="-" + filename)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(_b64.b64decode("".join(b64_text.split())))
+    return path
+
+
+def install_deb_paths(paths):
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+    for path in paths:
+        directory = os.path.dirname(path) or "."
+        name = "./" + os.path.basename(path)
+        result = run(["apt-get", "install", "-y", name], cwd=directory, env=env)
+        if result.returncode != 0:
+            raise RuntimeError((result.stderr or result.stdout or "")[-600:])
+    return len(paths)
+
+
+def install_panasonic_rpm(rpm):
+    run(["apt-get", "install", "-y", "libusb-0.1-4", "rpm"],
+        env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
+    tmpdir = tempfile.mkdtemp(prefix="panakvs-")
+    result = run(["bsdtar", "-xf", rpm, "-C", tmpdir])
+    if result.returncode != 0:
+        raise RuntimeError((result.stderr or result.stdout or "").strip())
+    sane_target = "/usr/lib/x86_64-linux-gnu/sane"
+    libs = os.path.join(tmpdir, "usr/lib64/sane")
+    if os.path.isdir(libs):
+        for name in os.listdir(libs):
+            shutil.copy2(os.path.join(libs, name), sane_target)
+    conf = os.path.join(tmpdir, "etc/sane.d")
+    if os.path.isdir(conf):
+        for name in os.listdir(conf):
+            source = os.path.join(conf, name)
+            if os.path.isfile(source):
+                shutil.copy2(source, "/etc/sane.d/" + name)
+            elif name == "dll.d":
+                for item in os.listdir(source):
+                    shutil.copy2(os.path.join(source, item), "/etc/sane.d/dll.d/" + item)
+    rules = os.path.join(tmpdir, "usr/lib/udev/rules.d")
+    if os.path.isdir(rules):
+        for name in os.listdir(rules):
+            shutil.copy2(os.path.join(rules, name), "/etc/udev/rules.d/" + name)
+    run(["udevadm", "control", "--reload-rules"])
+    run(["udevadm", "trigger"])
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    return True
+
+
+def install_nss_tools():
+    result = run(["apt-get", "install", "-y", "libnss3-tools"],
+                 env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
+    if result.returncode != 0:
+        raise RuntimeError((result.stderr or result.stdout or "").strip())
+    return "libnss3-tools установлен"
+
+
+# ------------------------------------------------------------------- helper
+
+def install_self():
+    source = self_path()
+    if os.path.abspath(source) != INSTALLED_HELPER:
+        shutil.copy2(source, INSTALLED_HELPER)
+    os.chmod(INSTALLED_HELPER, 0o755)
+    with open(DESKTOP_PATH, "w", encoding="utf-8") as handle:
+        handle.write(DESKTOP_ENTRY)
+    os.chmod(DESKTOP_PATH, 0o644)
+    if shutil.which("update-desktop-database"):
+        run(["update-desktop-database", "/usr/share/applications"])
+
+
+def helper_main(argv):
+    action = argv[0]
+    payload = argv[1] if len(argv) > 1 else ""
+    try:
+        if action == "--install":
+            install_self()
+            print("OK\tinstalled")
+            return 0
+        if action == "--apply":
+            new_name = payload.strip().lower()
+            if not NAME_RE.match(new_name):
+                print("ERROR\tНедопустимое имя: " + new_name)
+                return 2
+            old_name, changes, backup = apply_hostname(new_name)
+            print("OK\t%s\t%s\t%s" % (old_name, new_name, backup))
+            return 0
+        if action == "--net-static":
+            device, address, gw, dns, mtu = payload.split("|")
+            name = apply_network(device, address, gw, dns, mtu)
+            print("OK\t" + name)
+            return 0
+        if action == "--net-dhcp":
+            name = apply_dhcp(payload)
+            print("OK\t" + name)
+            return 0
+        if action == "--wifi-connect":
+            device, ssid, password, hidden = payload.split("|")
+            command = ["nmcli", "device", "wifi", "connect", ssid, "ifname", device]
+            if password:
+                command += ["password", password]
+            if hidden == "1":
+                command += ["hidden", "yes"]
+            result = run(command)
+            if result.returncode != 0:
+                raise RuntimeError((result.stderr or result.stdout or "").strip())
+            print("OK\t" + ssid)
+            return 0
+        if action == "--apt-install":
+            paths = [item for item in payload.split("|") if item]
+            install_deb_paths(paths)
+            print("OK\t%d" % len(paths))
+            return 0
+        if action == "--panasonic-install":
+            install_panasonic_rpm(payload)
+            print("OK\tpanasonic")
+            return 0
+        if action == "--touchpad-persist":
+            path = save_touchpad_xorg()
+            print("OK\t" + path)
+            return 0
+        if action == "--install-pantum":
+            sane = write_embedded(PANTUM_SANE_B64, "pantum-sane.deb")
+            printer = write_embedded(PANTUM_PRN_B64, "pantum-printer.deb")
+            jpeg = write_embedded(LIBJPEG_B64, "libjpeg8.deb")
+            install_deb_paths([jpeg, sane, printer])
+            print("OK\tpantum")
+            return 0
+        if action == "--install-panasonic":
+            rpm = write_embedded(PANAKVS_B64, "panakvs.rpm")
+            install_panasonic_rpm(rpm)
+            print("OK\tpanasonic")
+            return 0
+        if action == "--install-xerox":
+            airscan = write_embedded(SANE_AIRSCAN_B64, "sane-airscan.deb")
+            ippusb = write_embedded(IPP_USB_B64, "ipp-usb.deb")
+            install_deb_paths([airscan, ippusb])
+            print("OK\txerox")
+            return 0
+        if action == "--env-proxy":
+            host, port, bypass = payload.split("|")
+            write_env_proxy(host, port, bypass)
+            print("OK\tenvironment")
+            return 0
+        if action == "--env-proxy-off":
+            remove_env_proxy()
+            print("OK\tenvironment")
+            return 0
+        if action == "--cert-system":
+            target = install_cert_system(payload)
+            print("OK\t" + target)
+            return 0
+        if action == "--nss-tools":
+            print("OK\t" + install_nss_tools())
+            return 0
+    except Exception as error:  # noqa: BLE001
+        print("ERROR\t" + str(error))
+        return 1
+    print("ERROR\tНеизвестное действие: " + action)
+    return 2
+
+
+# ---------------------------------------------------------------------- GUI
+
+def gui_main():
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, ttk
+
+    root = tk.Tk()
+    root.title(APP_TITLE)
+    root.geometry("860x700")
+    root.minsize(820, 640)
+    style = ttk.Style(root)
+    try:
+        style.theme_use("clam")
+    except tk.TclError:
+        pass
+
+    notebook = ttk.Notebook(root)
+    notebook.pack(fill="both", expand=True, padx=10, pady=(10, 4))
+
+    def status_label(parent):
+        return ttk.Label(parent, text="", foreground="#555555", wraplength=700)
+
+    # ----- вкладка «Имя ПК»
+    tab_host = ttk.Frame(notebook, padding=12)
+    notebook.add(tab_host, text="Имя ПК")
+    tab_equip = ttk.Frame(notebook, padding=12)
+    notebook.add(tab_equip, text="Оборудование")
+    ttk.Label(tab_host, text="Уникальное имя компьютера (hostname)",
+              font=("Sans", 12, "bold")).pack(anchor="w")
+    ttk.Label(tab_host, text=HINT, wraplength=700, foreground="#444444").pack(anchor="w", pady=(4, 8))
+    ttk.Label(tab_host, text="Текущее имя: %s" % current_hostname(),
+              font=("Monospace", 11, "bold")).pack(anchor="w")
+    host_row = ttk.Frame(tab_host)
+    host_row.pack(fill="x", pady=(8, 0))
+    ttk.Label(host_row, text="Новое имя:").pack(side="left")
+    host_entry = ttk.Entry(host_row, font=("Monospace", 11))
+    host_entry.pack(side="left", fill="x", expand=True, padx=8)
+    host_status = status_label(tab_host)
+    host_status.pack(anchor="w", pady=(6, 0))
+    host_preview = tk.Text(tab_host, height=6, wrap="word", font=("Monospace", 9),
+                           state="disabled", background="#f7f7f7")
+    host_preview.pack(fill="both", expand=True, pady=(8, 0))
+    host_buttons = ttk.Frame(tab_host)
+    host_buttons.pack(fill="x", pady=(8, 0))
+
+    def validate_host(*_):
+        name = host_entry.get().strip().lower()
+        if not name:
+            host_status.configure(text="Введите имя, например ppe77-01", foreground="#b00020")
+            return None
+        if not NAME_RE.match(name):
+            host_status.configure(text="Только a-z, 0-9 и дефис, без дефиса по краям",
+                                  foreground="#b00020")
+            return None
+        host_status.configure(text="Имя корректно", foreground="#1b6b1b")
+        return name
+
+    def preview_host(name):
+        _, changes = build_plan(current_hostname(), name, DEFAULT_HOSTS)
+        host_preview.configure(state="normal")
+        host_preview.delete("1.0", "end")
+        for before, after in changes or [("", "Изменений не требуется")]:
+            host_preview.insert("end", "Было:  %s\nСтанет: %s\n\n" % (before.strip(), after.strip()))
+        host_preview.configure(state="disabled")
+
+    def apply_host():
+        name = validate_host()
+        if not name or not messagebox.askyesno(APP_TITLE, "Изменить имя на «%s»?" % name):
+            return
+        result = privileged(["--apply", name])
+        handle_result(result, "Имя изменено", host_status)
+
+    host_entry.bind("<KeyRelease>", validate_host)
+    ttk.Button(host_buttons, text="Проверить",
+               command=lambda: preview_host(validate_host() or "")).pack(side="left")
+    ttk.Button(host_buttons, text="Применить", command=apply_host).pack(side="right")
+
+    # ----- вкладка «Сеть (IP)»
+    tab_net = ttk.Frame(notebook, padding=12)
+    notebook.add(tab_net, text="Сеть (IP)")
+    ttk.Label(tab_net, text="Статический IP-адрес (диапазон ЕСПД)",
+              font=("Sans", 12, "bold")).pack(anchor="w")
+    ttk.Label(tab_net,
+              text="IP-адрес, маску и шлюз возьмите из выданного диапазона. "
+                   "DNS по инструкции: 95.167.167.95 и 95.167.167.96, MTU 1500.",
+              wraplength=700, foreground="#444444").pack(anchor="w", pady=(4, 8))
+
+    net_form = ttk.Frame(tab_net)
+    net_form.pack(fill="x")
+    ttk.Label(net_form, text="Интерфейс:").grid(row=0, column=0, sticky="w", pady=3)
+    device_combo = ttk.Combobox(net_form, values=network_devices(), width=14)
+    device_combo.grid(row=0, column=1, sticky="w", padx=8)
+    if device_combo["values"]:
+        device_combo.set(device_combo["values"][0])
+
+    fields = [("IP-адрес:", "ip"), ("Маска / префикс:", "mask"),
+              ("Шлюз:", "gw"), ("DNS 1:", "dns1"), ("DNS 2:", "dns2"), ("MTU:", "mtu")]
+    entries = {}
+    for index, (label, key) in enumerate(fields, start=1):
+        ttk.Label(net_form, text=label).grid(row=index, column=0, sticky="w", pady=3)
+        entry = ttk.Entry(net_form, width=28, font=("Monospace", 10))
+        entry.grid(row=index, column=1, sticky="w", padx=8, pady=3)
+        entries[key] = entry
+    entries["mask"].insert(0, "255.255.255.0")
+    entries["dns1"].insert(0, "95.167.167.95")
+    entries["dns2"].insert(0, "95.167.167.96")
+    entries["mtu"].insert(0, "1500")
+
+    info_frame = ttk.LabelFrame(tab_net, text="Текущие настройки", padding=8)
+    info_frame.pack(fill="both", expand=True, pady=(8, 0))
+    net_info = tk.Text(info_frame, height=8, wrap="word", font=("Monospace", 9),
+                       state="disabled", background="#f7f7f7")
+    net_info.pack(fill="both", expand=True)
+
+    def refresh_net_info():
+        device = device_combo.get().strip()
+        text = network_info_text(device) if device else "Устройство не выбрано"
+        net_info.configure(state="normal")
+        net_info.delete("1.0", "end")
+        net_info.insert("end", text)
+        net_info.configure(state="disabled")
+
+    device_combo.bind("<<ComboboxSelected>>", lambda event: refresh_net_info())
+    root.after(800, refresh_net_info)
+
+    net_status = status_label(tab_net)
+    net_status.pack(anchor="w", pady=(8, 0))
+    net_buttons = ttk.Frame(tab_net)
+    net_buttons.pack(fill="x", pady=(8, 0))
+
+    def apply_net():
+        device = device_combo.get().strip()
+        try:
+            ip, prefix, gw, dns = validate_network(
+                entries["ip"].get(), entries["mask"].get(), entries["gw"].get(),
+                entries["dns1"].get() + "," + entries["dns2"].get())
+        except ValueError as error:
+            messagebox.showerror(APP_TITLE, "Проверьте параметры сети:\n" + str(error))
+            return
+        if not messagebox.askyesno(
+                APP_TITLE,
+                "Назначить %s/%d на %s?\nШлюз: %s\nDNS: %s\n\n"
+                "Сетевое соединение будет перезапущено." % (ip, prefix, device, gw, ", ".join(dns))):
+            return
+        refresh_net_info()
+        result = privileged(["--net-static",
+                             "%s|%s/%d|%s|%s|%s" % (device, ip, prefix, gw,
+                                                     ",".join(dns), entries["mtu"].get().strip())])
+        handle_result(result, "Сетевые настройки применены", net_status)
+
+    def apply_dhcp_click():
+        device = device_combo.get().strip()
+        if not messagebox.askyesno(APP_TITLE, "Вернуть автоматическое получение IP (DHCP) на %s?" % device):
+            return
+        handle_result(privileged(["--net-dhcp", device]), "Включён DHCP", net_status)
+        refresh_net_info()
+
+    ttk.Button(net_buttons, text="Применить статический IP", command=apply_net).pack(side="left")
+    ttk.Button(net_buttons, text="Вернуть DHCP", command=apply_dhcp_click).pack(side="left", padx=8)
+
+    # ----- вкладка «Wi-Fi»
+    tab_wifi = ttk.Frame(notebook, padding=12)
+    notebook.add(tab_wifi, text="Wi-Fi")
+    ttk.Label(tab_wifi, text="Подключение к Wi-Fi",
+              font=("Sans", 12, "bold")).pack(anchor="w")
+    ttk.Label(tab_wifi,
+              text="Выберите сеть и введите пароль. Список обновляется кнопкой «Найти сети».",
+              wraplength=700, foreground="#444444").pack(anchor="w", pady=(4, 8))
+
+    wifi_top = ttk.Frame(tab_wifi)
+    wifi_top.pack(fill="x")
+    ttk.Label(wifi_top, text="Адаптер:").pack(side="left")
+    wifi_combo = ttk.Combobox(wifi_top, values=wifi_devices(), width=14)
+    wifi_combo.pack(side="left", padx=8)
+    if wifi_combo["values"]:
+        wifi_combo.set(wifi_combo["values"][0])
+
+    wifi_tree = ttk.Treeview(tab_wifi, columns=("ssid", "signal", "security"),
+                             show="headings", height=8)
+    wifi_tree.heading("ssid", text="Сеть")
+    wifi_tree.heading("signal", text="Сигнал")
+    wifi_tree.heading("security", text="Защита")
+    wifi_tree.column("ssid", width=340)
+    wifi_tree.column("signal", width=80, anchor="center")
+    wifi_tree.column("security", width=180)
+    wifi_tree.pack(fill="both", expand=True, pady=(8, 0))
+
+    wifi_status = status_label(tab_wifi)
+    wifi_status.pack(anchor="w", pady=(6, 0))
+
+    wifi_pass_frame = ttk.Frame(tab_wifi)
+    wifi_pass_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(wifi_pass_frame, text="Пароль:").pack(side="left")
+    wifi_password = ttk.Entry(wifi_pass_frame, show="*", width=30)
+    wifi_password.pack(side="left", padx=8)
+    show_password = tk.BooleanVar(value=False)
+
+    def toggle_password():
+        wifi_password.configure(show="" if show_password.get() else "*")
+
+    ttk.Checkbutton(wifi_pass_frame, text="Показать", variable=show_password,
+                    command=toggle_password).pack(side="left")
+
+    hidden_frame = ttk.Frame(tab_wifi)
+    hidden_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(hidden_frame, text="Имя скрытой сети (необязательно):").pack(side="left")
+    wifi_hidden = ttk.Entry(hidden_frame, width=28)
+    wifi_hidden.pack(side="left", padx=8)
+
+    wifi_buttons = ttk.Frame(tab_wifi)
+    wifi_buttons.pack(fill="x", pady=(8, 0))
+
+    def scan_wifi():
+        device = wifi_combo.get().strip()
+        if not device:
+            messagebox.showerror(APP_TITLE, "Не найден Wi-Fi адаптер.")
+            return
+        wifi_status.configure(text="Поиск сетей…", foreground="#555555")
+        root.update_idletasks()
+        networks = wifi_networks(device)
+        for item in wifi_tree.get_children():
+            wifi_tree.delete(item)
+        for ssid, signal, security in networks:
+            wifi_tree.insert("", "end", values=(ssid or "(скрытая)", signal, security))
+        wifi_status.configure(text="Найдено сетей: %d" % len(networks),
+                              foreground="#1b6b1b")
+
+    def connect_wifi():
+        device = wifi_combo.get().strip()
+        hidden_ssid = wifi_hidden.get().strip()
+        selection = wifi_tree.selection()
+        ssid = hidden_ssid or (wifi_tree.item(selection[0], "values")[0] if selection else "")
+        if not device:
+            messagebox.showerror(APP_TITLE, "Не найден Wi-Fi адаптер.")
+            return
+        if not ssid:
+            messagebox.showerror(APP_TITLE, "Выберите сеть или введите имя скрытой сети.")
+            return
+        password = wifi_password.get()
+        if not messagebox.askyesno(APP_TITLE, "Подключиться к сети «%s»?" % ssid):
+            return
+        result = privileged(["--wifi-connect", "%s|%s|%s|%d" %
+                             (device, ssid, password, 1 if hidden_ssid else 0)])
+        handle_result(result, "Подключение выполнено", wifi_status)
+
+    ttk.Button(wifi_buttons, text="Найти сети", command=scan_wifi).pack(side="left")
+    ttk.Button(wifi_buttons, text="Подключить", command=connect_wifi).pack(side="right")
+
+    # ----- вкладка «Оборудование» (создана второй вкладкой)
+    ttk.Label(tab_equip, text="Оборудование и ПО для ППЭ",
+              font=("Sans", 12, "bold")).pack(anchor="w")
+
+    equip_info = tk.Text(tab_equip, height=6, wrap="word", font=("Monospace", 9),
+                         state="disabled", background="#f7f7f7")
+    equip_info.pack(fill="x", pady=(6, 4))
+    equip_status = status_label(tab_equip)
+
+    def refresh_equip():
+        equip_info.configure(state="normal")
+        equip_info.delete("1.0", "end")
+        equip_info.insert("end", components_text())
+        equip_info.configure(state="disabled")
+
+    root.after(600, refresh_equip)
+
+    scan_frame = ttk.LabelFrame(tab_equip, text="Сканеры и принтеры", padding=8)
+    scan_frame.pack(fill="x", pady=(4, 0))
+    scan_buttons = ttk.Frame(scan_frame)
+    scan_buttons.pack(fill="x")
+
+    def install_pantum():
+        result = privileged(["--install-pantum"])
+        handle_result(result, "Драйвер Pantum установлен", equip_status)
+        refresh_equip()
+
+    def install_panasonic():
+        result = privileged(["--install-panasonic"])
+        handle_result(result, "Драйвер Panasonic установлен", equip_status)
+        refresh_equip()
+
+    def install_xerox():
+        result = privileged(["--install-xerox"])
+        handle_result(result, "Поддержка Xerox установлена", equip_status)
+        refresh_equip()
+
+    def check_scanners():
+        text = scanners_text()
+        equip_info.configure(state="normal")
+        equip_info.delete("1.0", "end")
+        equip_info.insert("end", text)
+        equip_info.configure(state="disabled")
+        equip_status.configure(text="Список сканеров обновлён", foreground="#1b6b1b")
+
+    def printer_settings():
+        if shutil.which("system-config-printer"):
+            subprocess.Popen(["system-config-printer"])
+        else:
+            messagebox.showinfo(APP_TITLE, "Откройте настройки принтеров в системе.")
+
+    scan_buttons2 = ttk.Frame(scan_frame)
+    scan_buttons2.pack(fill="x", pady=(6, 0))
+
+    ttk.Button(scan_buttons, text="Установить Pantum",
+               command=install_pantum).pack(side="left")
+    ttk.Button(scan_buttons, text="Установить Panasonic",
+               command=install_panasonic).pack(side="left", padx=6)
+    ttk.Button(scan_buttons, text="Поддержка Xerox",
+               command=install_xerox).pack(side="left")
+    ttk.Button(scan_buttons2, text="Проверить сканеры",
+               command=check_scanners).pack(side="left")
+    ttk.Button(scan_buttons2, text="Настройка принтеров",
+               command=printer_settings).pack(side="left", padx=6)
+
+    touch_frame = ttk.LabelFrame(tab_equip, text="Тачпад (Гравитон Н15И)", padding=8)
+    touch_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(touch_frame,
+              text="Исправляет перепутанные кнопки и тапы тачпада ALPS 0911:5288 "
+                   "и сохраняет настройки после перезагрузки.",
+              wraplength=780, foreground="#444444").pack(anchor="w")
+    touch_buttons = ttk.Frame(touch_frame)
+    touch_buttons.pack(fill="x", pady=(6, 0))
+
+    def fix_touchpad():
+        ok, message = apply_touchpad_user()
+        if not ok:
+            messagebox.showwarning(APP_TITLE, message)
+            return
+        result = privileged(["--touchpad-persist"])
+        handle_result(result, "Тачпад исправлен (%s), настройки сохранены" % message,
+                      equip_status)
+
+    ttk.Button(touch_buttons, text="Исправить тачпад",
+               command=fix_touchpad).pack(side="left")
+
+    csp_frame = ttk.LabelFrame(tab_equip, text="КриптоПро CSP", padding=8)
+    csp_frame.pack(fill="x", pady=(6, 0))
+    csp_buttons = ttk.Frame(csp_frame)
+    csp_buttons.pack(fill="x")
+
+    def install_csp():
+        paths = filedialog.askopenfilenames(title="Выберите пакеты КриптоПро (.deb)")
+        if paths:
+            result = privileged(["--apt-install", "|".join(paths)])
+            handle_result(result, "КриптоПро установлен", equip_status)
+            refresh_equip()
+
+    def check_readers():
+        result = run(["/opt/cprocsp/bin/amd64/csptest", "-card", "-enum"], timeout=30)
+        text = (result.stdout + result.stderr).strip() or "Считыватели не найдены"
+        equip_info.configure(state="normal")
+        equip_info.delete("1.0", "end")
+        equip_info.insert("end", text)
+        equip_info.configure(state="disabled")
+
+    ttk.Button(csp_buttons, text="Установить пакеты КриптоПро…",
+               command=install_csp).pack(side="left")
+    ttk.Button(csp_buttons, text="Проверить считыватели",
+               command=check_readers).pack(side="left", padx=6)
+
+    gia_frame = ttk.LabelFrame(tab_equip, text="АРМ ГИА-11", padding=8)
+    gia_frame.pack(fill="x", pady=(6, 0))
+    gia_buttons = ttk.Frame(gia_frame)
+    gia_buttons.pack(fill="x")
+
+    def install_gia():
+        path = filedialog.askopenfilename(title="Выберите пакет АРМ ГИА-11 (.deb)",
+                                          filetypes=[("Пакет Debian", "*.deb")])
+        if path:
+            result = privileged(["--apt-install", path])
+            handle_result(result, "АРМ ГИА-11 установлен", equip_status)
+            refresh_equip()
+
+    def launch_gia():
+        try:
+            subprocess.Popen(["/opt/GIA11_PPE/GIA11_PPE", "--no-sandbox", "--disable-gpu"],
+                             cwd="/opt/GIA11_PPE")
+        except FileNotFoundError:
+            messagebox.showerror(APP_TITLE, "АРМ ГИА-11 не установлен.")
+
+    ttk.Button(gia_buttons, text="Установить АРМ ГИА…",
+               command=install_gia).pack(side="left")
+    ttk.Button(gia_buttons, text="Запустить АРМ ГИА",
+               command=launch_gia).pack(side="left", padx=6)
+
+    equip_status.pack(anchor="w", pady=(6, 0))
+
+    # ----- вкладка «Прокси»
+    tab_proxy = ttk.Frame(notebook, padding=12)
+    notebook.add(tab_proxy, text="Прокси")
+    ttk.Label(tab_proxy, text="Прокси-сервер ЕСПД",
+              font=("Sans", 12, "bold")).pack(anchor="w")
+    ttk.Label(tab_proxy,
+              text="Адрес зависит от региона: 10.0.<код региона>.52, порт 3128. "
+                   "Выберите регион — адрес подставится автоматически.",
+              wraplength=700, foreground="#444444").pack(anchor="w", pady=(4, 8))
+
+    proxy_form = ttk.Frame(tab_proxy)
+    proxy_form.pack(fill="x")
+    ttk.Label(proxy_form, text="Регион:").grid(row=0, column=0, sticky="w", pady=3)
+    region_values = ["— вручную —"] + ["%d — %s" % (code, name) for code, name in REGIONS]
+    region_combo = ttk.Combobox(proxy_form, values=region_values, width=48, state="readonly")
+    region_combo.grid(row=0, column=1, columnspan=3, sticky="w", padx=8)
+    region_combo.set(region_values[0])
+
+    ttk.Label(proxy_form, text="Сервер:").grid(row=1, column=0, sticky="w", pady=3)
+    proxy_host = ttk.Entry(proxy_form, width=20, font=("Monospace", 10))
+    proxy_host.grid(row=1, column=1, sticky="w", padx=8)
+    ttk.Label(proxy_form, text="Порт:").grid(row=1, column=2, sticky="w")
+    proxy_port = ttk.Entry(proxy_form, width=8, font=("Monospace", 10))
+    proxy_port.grid(row=1, column=3, sticky="w", padx=8)
+    proxy_port.insert(0, "3128")
+
+    ttk.Label(proxy_form, text="Исключения:").grid(row=2, column=0, sticky="nw", pady=3)
+    proxy_bypass = tk.Text(proxy_form, height=3, width=60, font=("Monospace", 9))
+    proxy_bypass.grid(row=2, column=1, columnspan=3, sticky="we", padx=8, pady=3)
+    proxy_bypass.insert("1.0", BYPASS_DEFAULT)
+
+    def region_selected(_event=None):
+        value = region_combo.get()
+        if value and value[0].isdigit():
+            code = int(value.split(" ")[0])
+            proxy_host.delete(0, "end")
+            proxy_host.insert(0, proxy_host_for_region(code))
+
+    region_combo.bind("<<ComboboxSelected>>", region_selected)
+
+    proxy_status = status_label(tab_proxy)
+    proxy_status.pack(anchor="w", pady=(8, 0))
+    proxy_buttons = ttk.Frame(tab_proxy)
+    proxy_buttons.pack(fill="x", pady=(8, 0))
+
+    def apply_proxy():
+        host = proxy_host.get().strip()
+        port = proxy_port.get().strip()
+        bypass = proxy_bypass.get("1.0", "end").strip().replace("\n", ",")
+        if not host or not port.isdigit():
+            messagebox.showerror(APP_TITLE, "Укажите адрес и порт прокси.")
+            return
+        if not messagebox.askyesno(APP_TITLE, "Включить прокси %s:%s?" % (host, port)):
+            return
+        errors = apply_proxy_user(host, port, bypass)
+        result = privileged(["--env-proxy", "%s|%s|%s" % (host, port, bypass)])
+        if result.returncode != 0:
+            proxy_status.configure(text="Ошибка записи /etc/environment: " +
+                                        (result.stdout or result.stderr).strip(),
+                                   foreground="#b00020")
+            return
+        proxy_status.configure(text="Прокси включён: %s:%s" % (host, port),
+                               foreground="#1b6b1b")
+        if errors:
+            proxy_status.configure(text=proxy_status.cget("text") + " (частично)")
+
+    def disable_proxy():
+        disable_proxy_user()
+        privileged(["--env-proxy-off"])
+        proxy_status.configure(text="Прокси отключён", foreground="#1b6b1b")
+
+    ttk.Button(proxy_buttons, text="Применить прокси", command=apply_proxy).pack(side="left")
+    ttk.Button(proxy_buttons, text="Отключить прокси", command=disable_proxy).pack(side="left", padx=8)
+    ttk.Label(tab_proxy,
+              text="Примечание: в Firefox прокси задаётся отдельно "
+                   "(Настройки → Основные → Параметры сети).",
+              wraplength=700, foreground="#8a6d00").pack(anchor="w", pady=(8, 0))
+
+    # ----- вкладка «Сертификат»
+    tab_cert = ttk.Frame(notebook, padding=12)
+    notebook.add(tab_cert, text="Сертификат")
+    ttk.Label(tab_cert, text="Корневой сертификат ЕСПД",
+              font=("Sans", 12, "bold")).pack(anchor="w")
+    ttk.Label(tab_cert,
+              text="Устанавливается в системное хранилище и в NSS "
+                   "(Chromium/Electron/АРМ ППЭ, Firefox).",
+              wraplength=700, foreground="#444444").pack(anchor="w", pady=(4, 8))
+    cert_url = ttk.Entry(tab_cert, font=("Monospace", 9))
+    cert_url.pack(fill="x", pady=(0, 6))
+    cert_url.insert(0, CERT_URL)
+    cert_info = tk.Text(tab_cert, height=7, wrap="word", font=("Monospace", 9),
+                        state="disabled", background="#f7f7f7")
+    cert_info.pack(fill="both", expand=True)
+    cert_status = status_label(tab_cert)
+    cert_status.pack(anchor="w", pady=(6, 0))
+    cert_buttons = ttk.Frame(tab_cert)
+    cert_buttons.pack(fill="x", pady=(8, 0))
+    state = {"path": None}
+
+    def show_info(text):
+        cert_info.configure(state="normal")
+        cert_info.delete("1.0", "end")
+        cert_info.insert("end", text)
+        cert_info.configure(state="disabled")
+
+    def download():
+        url = cert_url.get().strip()
+        last_error = None
+        modes = [(1, True), (2, False)]
+        for attempt, direct in modes:
+            cert_status.configure(
+                text="Скачивание… попытка %d из 2 (%s)" %
+                     (attempt, "напрямую" if direct else "через прокси"),
+                foreground="#555555")
+            root.update_idletasks()
+            try:
+                fd, path = tempfile.mkstemp(prefix="espd-ca-", suffix=".crt")
+                os.close(fd)
+                download_certificate(url, path, timeout=15, direct=direct)
+                state["path"] = path
+                show_info(cert_subject(path) or "Сертификат загружен")
+                cert_status.configure(text="Сертификат загружен", foreground="#1b6b1b")
+                return
+            except Exception as error:  # noqa: BLE001
+                last_error = error
+                root.update_idletasks()
+                time.sleep(1)
+        try:
+            builtin = builtin_certificate()
+            state["path"] = builtin
+            show_info(cert_subject(builtin) + "\n\n(встроенный сертификат)")
+            cert_status.configure(
+                text="Сеть недоступна (%s) — используется встроенный сертификат" % last_error,
+                foreground="#8a6d00")
+            return
+        except Exception:  # noqa: BLE001
+            pass
+        installed = "/usr/local/share/ca-certificates/espd-ca.crt"
+        if os.path.exists(installed) and messagebox.askyesno(
+                APP_TITLE,
+                "Скачать не удалось (%s).\n\n"
+                "Использовать уже установленный в системе сертификат?" % last_error):
+            state["path"] = installed
+            show_info(cert_subject(installed))
+            cert_status.configure(text="Используется установленный сертификат",
+                                  foreground="#8a6d00")
+            return
+        messagebox.showerror(APP_TITLE, "Не удалось скачать сертификат:\n" + str(last_error))
+
+    def choose():
+        path = filedialog.askopenfilename(
+            title="Выберите сертификат", filetypes=[("Сертификаты", "*.crt *.pem *.cer"), ("Все файлы", "*")])
+        if path:
+            state["path"] = path
+            show_info(cert_subject(path))
+            cert_status.configure(text="Файл выбран", foreground="#1b6b1b")
+
+    def install():
+        path = state["path"]
+        if not path:
+            path = builtin_certificate()
+            state["path"] = path
+            show_info(cert_subject(path) + "\n\n(встроенный сертификат)")
+            cert_status.configure(text="Используется встроенный сертификат",
+                                  foreground="#8a6d00")
+        info = cert_subject(path)
+        if not messagebox.askyesno(APP_TITLE, "Установить этот сертификат в доверенные?\n\n" + info):
+            return
+        result = privileged(["--cert-system", path])
+        if result.returncode != 0:
+            messagebox.showerror(APP_TITLE, "Ошибка установки в систему:\n" +
+                                 (result.stdout or result.stderr).strip())
+            return
+        if not shutil.which("certutil"):
+            tools = privileged(["--nss-tools"])
+            if tools.returncode != 0:
+                cert_status.configure(text="Системное хранилище обновлено; "
+                                           "certutil установить не удалось",
+                                      foreground="#8a6d00")
+        messages = install_cert_user(path)
+        show_info(info + "\n\n" + "\n".join(messages))
+        cert_status.configure(text="Сертификат установлен", foreground="#1b6b1b")
+
+    ttk.Button(cert_buttons, text="Скачать с сайта ЕСПД", command=download).pack(side="left")
+    ttk.Button(cert_buttons, text="Выбрать файл…", command=choose).pack(side="left", padx=8)
+    ttk.Button(cert_buttons, text="Установить сертификат", command=install).pack(side="right")
+
+    # ----- общий статус / установка
+    bottom = ttk.Frame(root, padding=(10, 0, 10, 10))
+    bottom.pack(fill="x")
+    install_frame = ttk.Frame(bottom)
+    if not is_installed():
+        install_frame.pack(fill="x", pady=(0, 6))
+        ttk.Label(install_frame,
+                  text="Утилита запущена не из системы. Установите ярлык в меню, "
+                       "чтобы ей могли пользоваться специалисты.").pack(side="left")
+
+        def do_install():
+            result = privileged(["--install"])
+            if result.returncode == 0:
+                messagebox.showinfo(APP_TITLE, "Утилита установлена, ярлык добавлен в меню.")
+                install_frame.pack_forget()
+            else:
+                messagebox.showerror(APP_TITLE, "Не удалось установить:\n" +
+                                     (result.stdout or result.stderr).strip())
+
+        ttk.Button(install_frame, text="Установить ярлык в меню (один раз)",
+                   command=do_install).pack(side="right")
+
+    ttk.Button(bottom, text="Закрыть", command=root.destroy).pack(side="right")
+
+    def handle_result(result, ok_text, label):
+        if result.returncode == 0 and result.stdout.startswith("OK"):
+            parts = result.stdout.strip().split("\t")
+            label.configure(text=ok_text + (": " + parts[1] if len(parts) > 1 else ""),
+                            foreground="#1b6b1b")
+        elif result.returncode in (126, 127):
+            label.configure(text="Ввод пароля отменён", foreground="#8a6d00")
+        else:
+            detail = (result.stdout or result.stderr).strip().replace("ERROR\t", "")
+            label.configure(text=detail or "Ошибка", foreground="#b00020")
+
+    root.mainloop()
+
+
+# --------------------------------------------------------------- zenity GUI
+
+def zenity_main():
+    def z(*args):
+        return subprocess.run(["zenity", *args], capture_output=True, text=True)
+
+    if not is_installed():
+        if z("--question", "--title=" + APP_TITLE,
+             "--text=Установить ярлык в меню? (один раз)").returncode == 0:
+            privileged(["--install"])
+
+    choice = z("--list", "--title=" + APP_TITLE,
+               "--column=Действие",
+               "Имя компьютера (hostname)", "Статический IP", "Прокси-сервер",
+               "Сертификат ЕСПД").stdout.strip()
+    if not choice:
+        return 0
+
+    if choice.startswith("Имя"):
+        name = z("--entry", "--title=" + APP_TITLE,
+                 "--text=Текущее имя: %s\nНовое имя:" % current_hostname()).stdout.strip().lower()
+        if not name or not NAME_RE.match(name):
+            z("--error", "--text=Недопустимое имя.\n" + HINT)
+            return 2
+        result = privileged(["--apply", name])
+    elif choice.startswith("Статический"):
+        device = ethernet_devices()
+        if not device:
+            z("--error", "--text=Не найден проводной интерфейс.")
+            return 1
+        values = z("--forms", "--title=" + APP_TITLE,
+                   "--add-entry=IP-адрес", "--add-entry=Маска/префикс",
+                   "--add-entry=Шлюз", "--add-entry=DNS 1", "--add-entry=DNS 2")
+        if values.returncode != 0:
+            return 0
+        ip, mask, gw, dns1, dns2 = values.stdout.strip().split("|")
+        try:
+            ip, prefix, gw, dns = validate_network(ip, mask, gw, dns1 + "," + dns2)
+        except ValueError as error:
+            z("--error", "--text=" + str(error))
+            return 2
+        refresh_net_info()
+        result = privileged(["--net-static", "%s|%s/%d|%s|%s|1500" %
+                             (device[0], ip, prefix, gw, ",".join(dns))])
+    elif choice.startswith("Прокси"):
+        values = z("--forms", "--title=" + APP_TITLE,
+                   "--add-entry=Сервер", "--add-entry=Порт").stdout.strip()
+        host, port = values.split("|")
+        result = privileged(["--env-proxy", "%s|%s|%s" % (host, port, BYPASS_DEFAULT)])
+        apply_proxy_user(host, port, BYPASS_DEFAULT)
+    else:
+        try:
+            fd, path = tempfile.mkstemp(prefix="espd-ca-", suffix=".crt")
+            os.close(fd)
+            download_certificate(CERT_URL, path)
+        except Exception as error:  # noqa: BLE001
+            z("--error", "--text=Не удалось скачать сертификат: %s" % error)
+            return 1
+        result = privileged(["--cert-system", path])
+        install_cert_user(path)
+
+    if result.returncode == 0:
+        z("--info", "--text=Готово.")
+        return 0
+    z("--error", "--text=Ошибка: " + (result.stdout or result.stderr).strip())
+    return 1
+
+
+TOUCHPAD_XORG = """Section "InputClass"
+    Identifier "Graviton N15I touchpad: corrected buttons and taps"
+    MatchIsTouchpad "on"
+    MatchProduct "ALPS0001:00 0911:5288 Touchpad"
+    Driver "synaptics"
+    Option "SoftButtonAreas" "0 339 775 0 0 0 0 0"
+    Option "TapButton1" "1"
+    Option "TapButton2" "2"
+    Option "TapButton3" "3"
+EndSection
+"""
+
+TOUCHPAD_SCRIPT = """#!/bin/sh
+# Исправление кнопок и тапов тачпада ALPS/Hantick 0911:5288 (Гравитон Н15И-К2)
+sleep 2
+ID=$(xinput list --id-only "ALPS0001:00 0911:5288 Touchpad" 2>/dev/null)
+[ -z "$ID" ] && exit 0
+xinput set-prop "$ID" "Synaptics ClickPad" 1 2>/dev/null
+xinput set-prop "$ID" "Synaptics Soft Button Areas" 0 339 775 0 0 0 0 0 2>/dev/null
+xinput set-prop "$ID" "Synaptics Tap Action" 1 2 0 0 1 2 3 2>/dev/null
+xinput set-button-map "$ID" 1 3 1 2>/dev/null
+exit 0
+"""
+
+TOUCHPAD_DESKTOP = """[Desktop Entry]
+Type=Application
+Name=Исправление кнопок тачпада
+Exec=%s/.local/bin/ppe-touchpad-fix.sh
+Terminal=false
+X-GNOME-Autostart-enabled=true
+NoDisplay=true
+"""
+
+TOUCHPAD_DEVICE = "ALPS0001:00 0911:5288 Touchpad"
+
+
+def apply_touchpad_user():
+    """Применяет настройки тачпада и создаёт автозапуск для пользователя."""
+    result = run(["xinput", "list", "--id-only", TOUCHPAD_DEVICE])
+    device_id = result.stdout.strip()
+    if not device_id:
+        return False, "Тачпад Гравитон (ALPS 0911:5288) не найден."
+    commands = [
+        ["xinput", "set-prop", device_id, "Synaptics ClickPad", "1"],
+        ["xinput", "set-prop", device_id, "Synaptics Soft Button Areas",
+         "0", "339", "775", "0", "0", "0", "0", "0"],
+        ["xinput", "set-prop", device_id, "Synaptics Tap Action",
+         "1", "2", "0", "0", "1", "2", "3"],
+        ["xinput", "set-button-map", device_id, "1", "3", "1"],
+    ]
+    errors = []
+    for command in commands:
+        checked = run(command)
+        if checked.returncode != 0:
+            errors.append((checked.stderr or "").strip())
+    home = os.path.expanduser("~")
+    bin_dir = os.path.join(home, ".local", "bin")
+    autostart = os.path.join(home, ".config", "autostart")
+    os.makedirs(bin_dir, exist_ok=True)
+    os.makedirs(autostart, exist_ok=True)
+    script_path = os.path.join(bin_dir, "ppe-touchpad-fix.sh")
+    with open(script_path, "w", encoding="utf-8") as handle:
+        handle.write(TOUCHPAD_SCRIPT)
+    os.chmod(script_path, 0o755)
+    with open(os.path.join(autostart, "ppe-touchpad-fix.desktop"), "w",
+              encoding="utf-8") as handle:
+        handle.write(TOUCHPAD_DESKTOP % home)
+    if errors:
+        return True, "применено частично"
+    return True, "применено"
+
+
+def save_touchpad_xorg():
+    path = "/usr/share/X11/xorg.conf.d/98-graviton-leftclick.conf"
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(TOUCHPAD_XORG)
+    os.chmod(path, 0o644)
+    return path
+
+
+def _pkg_installed(name):
+    result = run(["dpkg-query", "-W", "-f", "${Status}", name])
+    return result.stdout.strip() == "install ok installed"
+
+
+def components_text():
+    lines = []
+    lines.append("Pantum M6550NW: " + ("драйвер установлен"
+                                      if _pkg_installed("pantum-m6500-series-sane")
+                                      else "драйвер не установлен"))
+    panasonic = bool(glob.glob("/usr/lib/x86_64-linux-gnu/sane/libsane-panakvs*"))
+    lines.append("Panasonic KV-SL1056: " + ("драйвер установлен" if panasonic
+                                            else "драйвер не установлен"))
+    xerox = _pkg_installed("sane-airscan") and _pkg_installed("ipp-usb")
+    lines.append("Xerox B205: " + ("поддержка есть (sane-airscan/ipp-usb)" if xerox
+                                   else "нет sane-airscan/ipp-usb"))
+    lines.append("КриптоПро CSP: " + ("установлен" if _pkg_installed("lsb-cprocsp-base")
+                                      else "не установлен"))
+    gia = _pkg_installed("gia11-ppe")
+    service = run(["systemctl", "is-active", "gia11_cpd"]).stdout.strip()
+    lines.append("АРМ ГИА-11: " + ("установлен" if gia else "не установлен") +
+                 (" (служба: %s)" % service if service else ""))
+    return "\n".join(lines)
+
+
+def scanners_text():
+    result = run(["scanimage", "-L"], timeout=60)
+    text = result.stdout.strip()
+    return text if text else "Сканеры не найдены"
+
+
+def self_test():
+    import tkinter as tk
+    root = tk.Tk()
+    root.title(APP_TITLE)
+    root.update_idletasks()
+    root.update()
+    root.destroy()
+    print("SELFTEST_OK")
+
+
+def main():
+    argv = sys.argv[1:]
+    if argv and argv[0] in ("--apply", "--install", "--net-static", "--net-dhcp",
+                            "--apt-install", "--panasonic-install",
+                            "--install-pantum", "--install-panasonic", "--install-xerox",
+                            "--touchpad-persist",
+                            "--wifi-connect",
+                            "--env-proxy", "--env-proxy-off", "--cert-system",
+                            "--nss-tools"):
+        if os.geteuid() != 0:
+            print("ERROR\tТребуются права администратора")
+            return 3
+        return helper_main(argv)
+    if argv and argv[0] == "--check-net":
+        print(validate_network(*argv[1:5]))
+        return 0
+    if argv and argv[0] == "--proxy-for":
+        print(proxy_host_for_region(argv[1]))
+        return 0
+    if argv and argv[0] == "--self-test":
+        self_test()
+        return 0
+    if argv and argv[0] == "--zenity":
+        return zenity_main()
+    try:
+        import tkinter  # noqa: F401
+    except Exception:  # noqa: BLE001
+        return zenity_main()
+    gui_main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
