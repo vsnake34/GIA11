@@ -2154,7 +2154,7 @@ def dpkg_status_text():
 
 
 def kege_status_items():
-    """Список компонентов КЕГЭ: (название, установлен)."""
+    """Список конкретных программ КЕГЭ: (название, установлена)."""
     def has(command):
         return shutil.which(command) is not None
 
@@ -2167,14 +2167,24 @@ def kege_status_items():
         ("Dev-C++", has("devcpp")),
         ("Free Pascal", has("fpc")),
         ("PyCharm", os.path.isdir("/opt/pycharm")),
-        ("LibreOffice", has("libreoffice") or _pkg_installed("libreoffice")),
-        ("R7-Office", has("r7-office") or _pkg_installed("r7-office")),
-        ("PDF-просмотрщик", has("foxitreader") or has("okular") or has("evince")),
-        ("Текстовый редактор", has("kate") or has("gedit")),
-        ("Графический редактор", has("gimp") or has("inkscape")),
-        ("Архиватор", has("7z") or has("ark")),
-        ("Файловый менеджер", has("nautilus") or has("caja") or has("mc")),
-        ("PDF-инструменты", has("pdfarranger") or has("qpdf") or has("gs")),
+        ("LibreOffice", has("libreoffice")),
+        ("R7-Office", has("r7-office")),
+        ("Okular", has("okular")),
+        ("Foxit Reader", has("foxitreader")),
+        ("PDF Arranger", has("pdfarranger")),
+        ("qpdf", has("qpdf")),
+        ("Kate", has("kate")),
+        ("Gedit", has("gedit")),
+        ("GIMP", has("gimp")),
+        ("Inkscape", has("inkscape")),
+        ("KolourPaint", has("kolourpaint")),
+        ("7-Zip", has("7z")),
+        ("Ark", has("ark")),
+        ("zip", has("zip")),
+        ("unzip", has("unzip")),
+        ("Nautilus", has("nautilus")),
+        ("Caja", has("caja")),
+        ("Midnight Commander", has("mc")),
     ]
 
 
