@@ -1350,17 +1350,28 @@ def gui_main():
     ttk.Label(kege_body, text="Программное обеспечение для КЕГЭ",
               font=("Sans", 12, "bold")).pack(anchor="w")
 
-    kege_info = tk.Text(kege_body, height=17, wrap="word", font=("Monospace", 9),
-                        state="disabled", background="#f7f7f7")
+    kege_info = ttk.Frame(kege_body)
     kege_info.pack(fill="x", pady=(6, 4))
     kege_status = status_label(kege_body)
     kege_status.pack(anchor="w")
 
     def refresh_kege():
-        kege_info.configure(state="normal")
-        kege_info.delete("1.0", "end")
-        kege_info.insert("end", kege_status_text())
-        kege_info.configure(state="disabled")
+        for child in kege_info.winfo_children():
+            child.destroy()
+        items = kege_status_items()
+        half = (len(items) + 1) // 2
+        for column, chunk in enumerate((items[:half], items[half:])):
+            frame = ttk.Frame(kege_info)
+            frame.grid(row=0, column=column, sticky="nw", padx=(0, 28))
+            for row, (name, present) in enumerate(chunk):
+                ttk.Label(frame, text=name + ":",
+                          font=("Sans", 9)).grid(row=row, column=0, sticky="w")
+                ttk.Label(frame, text="есть" if present else "нет",
+                          font=("Sans", 9),
+                          foreground="#1b6b1b" if present else "#b00020").grid(
+                              row=row, column=1, sticky="w", padx=(6, 0))
+        kege_info.columnconfigure(0, weight=1)
+        kege_info.columnconfigure(1, weight=1)
 
     root.after(700, refresh_kege)
 
@@ -2142,17 +2153,16 @@ def dpkg_status_text():
     return "\n".join(lines)
 
 
-def kege_status_text():
-    """Состояние компонентов КЕГЭ."""
+def kege_status_items():
+    """Список компонентов КЕГЭ: (название, установлен)."""
     def has(command):
         return shutil.which(command) is not None
 
-    lines = ["Компоненты для КЕГЭ:"]
-    checks = [
+    return [
         ("Python 3", has("python3")),
         ("G++", has("g++")),
         ("GDB", has("gdb")),
-        ("Java (javac)", has("javac")),
+        ("Java (JDK)", has("javac")),
         ("Code::Blocks", has("codeblocks")),
         ("Dev-C++", has("devcpp")),
         ("Free Pascal", has("fpc")),
@@ -2166,9 +2176,12 @@ def kege_status_text():
         ("Файловый менеджер", has("nautilus") or has("caja") or has("mc")),
         ("PDF-инструменты", has("pdfarranger") or has("qpdf") or has("gs")),
     ]
-    for name, present in checks:
-        lines.append("%s: %s" % (name, "есть" if present else "нет"))
 
+
+def kege_status_text():
+    lines = ["Компоненты для КЕГЭ:"]
+    for name, present in kege_status_items():
+        lines.append("%s: %s" % (name, "есть" if present else "нет"))
     return "\n".join(lines)
 
 
