@@ -1355,10 +1355,9 @@ def gui_main():
     kege_status = status_label(kege_body)
     kege_status.pack(anchor="w")
 
-    def refresh_kege():
+    def render_kege(items):
         for child in kege_info.winfo_children():
             child.destroy()
-        items = kege_status_items()
         half = (len(items) + 1) // 2
         for column, chunk in enumerate((items[:half], items[half:])):
             frame = ttk.Frame(kege_info)
@@ -1372,6 +1371,19 @@ def gui_main():
                               row=row, column=1, sticky="w", padx=(6, 0))
         kege_info.columnconfigure(0, weight=1)
         kege_info.columnconfigure(1, weight=1)
+        kege_status.configure(text="Проверено: " + time.strftime("%H:%M:%S"),
+                              foreground="#1b6b1b")
+
+    def refresh_kege():
+        render_kege(kege_status_items())
+
+    def check_kege():
+        def work():
+            items = kege_status_items()
+            time.sleep(0.5)
+            return items
+
+        run_in_thread("Проверка компонентов…", work, render_kege)
 
     root.after(700, refresh_kege)
 
@@ -1665,13 +1677,16 @@ def gui_main():
                command=install_okular).pack(side="left")
     ttk.Button(pdf_buttons, text="Установить Foxit Reader",
                command=install_foxit).pack(side="left", padx=6)
-    ttk.Button(pdf_buttons, text="Установить PDF Arranger",
+
+    pdf_buttons2 = ttk.Frame(office_frame)
+    pdf_buttons2.pack(fill="x", pady=(6, 0))
+    ttk.Button(pdf_buttons2, text="Установить PDF Arranger",
                command=install_pdfarranger).pack(side="left")
-    ttk.Button(pdf_buttons, text="Установить qpdf",
+    ttk.Button(pdf_buttons2, text="Установить qpdf",
                command=install_qpdf).pack(side="left", padx=6)
 
     ttk.Button(kege_body, text="Проверить компоненты",
-               command=refresh_kege).pack(anchor="w", pady=(6, 0))
+               command=check_kege).pack(anchor="w", pady=(6, 0))
 
     # ----- вкладка «Фикс»
     ttk.Label(tab_fix, text="Исправление типовых проблем",
