@@ -822,6 +822,15 @@ def helper_main(argv):
             path = save_touchpad_xorg()
             print("OK\t" + path)
             return 0
+        if action == "--fix-repos":
+            restore_apt_repos()
+            result = run(["apt-get", "update", "-y"],
+                         env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"),
+                         timeout=600)
+            if result.returncode != 0:
+                raise RuntimeError((result.stderr or result.stdout or "")[-600:])
+            print("OK\trepos")
+            return 0
         if action == "--fix-dpkg":
             env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
             commands = [
@@ -917,6 +926,38 @@ def gui_main():
     notebook.add(tab_kege, text="КЕГЭ")
     tab_fix = ttk.Frame(notebook, padding=12)
     notebook.add(tab_fix, text="Фикс")
+    fix_canvas = tk.Canvas(tab_fix, highlightthickness=0)
+    fix_scroll = ttk.Scrollbar(tab_fix, orient="vertical", command=fix_canvas.yview)
+    fix_body = ttk.Frame(fix_canvas)
+    fix_window = fix_canvas.create_window((0, 0), window=fix_body, anchor="nw")
+
+    def fix_update_scroll(_event=None):
+        height = fix_canvas.bbox("all")[3] if fix_canvas.bbox("all") else 0
+        fix_canvas.configure(scrollregion=(0, 0, fix_canvas.winfo_width(), height))
+
+    fix_body.bind("<Configure>", fix_update_scroll)
+
+    def fix_resize(event):
+        fix_canvas.itemconfigure(fix_window, width=event.width)
+        fix_update_scroll()
+
+    fix_canvas.bind("<Configure>", fix_resize)
+
+    def fix_wheel(event):
+        if getattr(event, "num", None) == 4 or getattr(event, "delta", 0) > 0:
+            fix_canvas.yview_scroll(-1, "units")
+        else:
+            fix_canvas.yview_scroll(1, "units")
+
+    fix_canvas.bind("<Enter>", lambda e: (fix_canvas.bind_all("<Button-4>", fix_wheel),
+                                          fix_canvas.bind_all("<Button-5>", fix_wheel),
+                                          fix_canvas.bind_all("<MouseWheel>", fix_wheel)))
+    fix_canvas.bind("<Leave>", lambda e: (fix_canvas.unbind_all("<Button-4>"),
+                                          fix_canvas.unbind_all("<Button-5>"),
+                                          fix_canvas.unbind_all("<MouseWheel>")))
+    fix_canvas.configure(yscrollcommand=fix_scroll.set)
+    fix_canvas.pack(side="left", fill="both", expand=True)
+    fix_scroll.pack(side="right", fill="y")
     kege_canvas = tk.Canvas(tab_kege, highlightthickness=0)
     kege_scroll = ttk.Scrollbar(tab_kege, orient="vertical", command=kege_canvas.yview)
     kege_body = ttk.Frame(kege_canvas)
@@ -1741,10 +1782,41 @@ def gui_main():
                command=check_kege).pack(anchor="w", pady=(6, 0))
 
     # ----- вкладка «Фикс»
-    ttk.Label(tab_fix, text="Исправление типовых проблем",
+    ttk.Label(fix_body, text="Исправление типовых проблем",
               font=("Sans", 12, "bold")).pack(anchor="w")
 
-    dpkg_frame = ttk.LabelFrame(tab_fix, text="Пакетный менеджер (dpkg)", padding=8)
+    repos_frame = ttk.LabelFrame(fix_body, text="Репозитории apt", padding=8)
+    repos_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(repos_frame,
+              text="Часто репозитории закомментированы и доступен только диск. "
+                   "Кнопка включает сетевые репозитории Astra и обновляет списки.",
+              wraplength=780, foreground="#444444").pack(anchor="w")
+
+    repos_info = tk.Text(repos_frame, height=5, wrap="word", font=("Monospace", 9),
+                         state="disabled", background="#f7f7f7")
+    repos_info.pack(fill="x", pady=(6, 0))
+    repos_status = status_label(repos_frame)
+    repos_status.pack(anchor="w", pady=(4, 0))
+
+    def refresh_repos():
+        repos_info.configure(state="normal")
+        repos_info.delete("1.0", "end")
+        repos_info.insert("end", apt_repos_text())
+        repos_info.configure(state="disabled")
+
+    root.after(700, refresh_repos)
+
+    def fix_repos():
+        run_in_thread(
+            "Исправление репозиториев…",
+            lambda: privileged(["--fix-repos"]),
+            lambda result: (handle_result(result, "Репозитории включены", repos_status),
+                            refresh_repos()))
+
+    ttk.Button(repos_frame, text="Исправить репозитории (включить сетевые)",
+               command=fix_repos).pack(anchor="w", pady=(6, 0))
+
+    dpkg_frame = ttk.LabelFrame(fix_body, text="Пакетный менеджер (dpkg)", padding=8)
     dpkg_frame.pack(fill="x", pady=(6, 0))
     ttk.Label(dpkg_frame,
               text="Помогает при ошибках dpkg/apt: прерванная установка, "
@@ -1775,7 +1847,7 @@ def gui_main():
     ttk.Button(dpkg_frame, text="Починить dpkg",
                command=fix_dpkg).pack(anchor="w", pady=(6, 0))
 
-    touch_frame = ttk.LabelFrame(tab_fix, text="Тачпад (Гравитон Н15И)", padding=8)
+    touch_frame = ttk.LabelFrame(fix_body, text="Тачпад (Гравитон Н15И)", padding=8)
     touch_frame.pack(fill="x", pady=(6, 0))
     ttk.Label(touch_frame,
               text="Исправляет перепутанные кнопки и тапы тачпада ALPS 0911:5288 "
@@ -1800,7 +1872,7 @@ def gui_main():
 
     ttk.Button(touch_buttons, text="Исправить тачпад",
                command=fix_touchpad).pack(side="left")
-    touch_status = status_label(tab_fix)
+    touch_status = status_label(fix_body)
     touch_status.pack(anchor="w", pady=(6, 0))
 
     # ----- вкладка «Прокси»
@@ -2250,6 +2322,45 @@ def _pkg_installed(name):
     return result.stdout.strip() == "install ok installed"
 
 
+APT_SOURCES = "/etc/apt/sources.list"
+
+APT_SOURCES_CONTENT = """# Репозитории Astra Linux SE 1.8 (сетевые). Создано утилитой настройки АРМ ППЭ
+deb https://download.astralinux.ru/astra/stable/1.8_x86-64/repository-main/ 1.8_x86-64 main contrib non-free non-free-firmware
+deb https://download.astralinux.ru/astra/stable/1.8_x86-64/repository-extended/ 1.8_x86-64 main contrib non-free non-free-firmware
+"""
+
+
+def apt_repos_text():
+    if not os.path.exists(APT_SOURCES):
+        return "sources.list не найден"
+    lines = open(APT_SOURCES, encoding="utf-8", errors="replace").read().splitlines()
+    active = [line.strip() for line in lines
+              if line.strip() and not line.strip().startswith("#")]
+    network = [line for line in active if line.startswith("deb ") and "http" in line]
+    cdrom = [line for line in active if line.startswith("deb ") and "cdrom:" in line]
+    result = ["Сетевых репозиториев: %d" % len(network)]
+    result.append("Диск (cdrom): " + ("подключён" if cdrom else "нет"))
+    for line in network[:4]:
+        parts = line.split()
+        if len(parts) > 1:
+            result.append(" • " + parts[1])
+    if not network:
+        result.append("Сетевых репозиториев нет — нажмите «Исправить репозитории».")
+    return "\n".join(result)
+
+
+def restore_apt_repos():
+    backup = APT_SOURCES + ".bak-ppe"
+    if os.path.exists(APT_SOURCES) and not os.path.exists(backup):
+        try:
+            shutil.copy2(APT_SOURCES, backup)
+        except OSError:
+            pass
+    with open(APT_SOURCES, "w", encoding="utf-8") as handle:
+        handle.write(APT_SOURCES_CONTENT)
+    return True
+
+
 def dpkg_status_text():
     """Состояние пакетного менеджера."""
     lines = []
@@ -2355,7 +2466,7 @@ def main():
     if argv and argv[0] in ("--apply", "--install", "--net-static", "--net-dhcp",
                             "--apt-install", "--panasonic-install",
                             "--install-pantum", "--install-panasonic", "--install-xerox",
-                            "--touchpad-persist", "--apt-online", "--fix-dpkg",
+                            "--touchpad-persist", "--apt-online", "--fix-dpkg", "--fix-repos",
                             "--wifi-connect",
                             "--env-proxy", "--env-proxy-off", "--cert-system",
                             "--nss-tools"):
