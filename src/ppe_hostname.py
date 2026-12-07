@@ -1371,17 +1371,74 @@ def gui_main():
                    "Dev-C++, Free Pascal.",
               wraplength=780, foreground="#444444").pack(anchor="w")
 
-    def install_env():
-        names = ["python3", "g++", "gdb", "openjdk-17-jdk", "codeblocks",
-                 "devcpp", "fpc"]
+    def install_python():
         run_in_thread(
-            "Установка сред программирования…",
-            lambda: privileged(["--apt-online", "|".join(names)]),
-            lambda result: (handle_result(result, "Среды программирования установлены",
+            "Установка Python 3…",
+            lambda: privileged(["--apt-online", "python3"]),
+            lambda result: (handle_result(result, "Python 3 установлен", kege_status),
+                            refresh_kege()))
+
+    def install_gpp():
+        run_in_thread(
+            "Установка G++…",
+            lambda: privileged(["--apt-online", "g++"]),
+            lambda result: (handle_result(result, "G++ установлен", kege_status),
+                            refresh_kege()))
+
+    def install_gdb():
+        run_in_thread(
+            "Установка GDB…",
+            lambda: privileged(["--apt-online", "gdb"]),
+            lambda result: (handle_result(result, "GDB установлен", kege_status),
+                            refresh_kege()))
+
+    def install_java():
+        run_in_thread(
+            "Установка Java (JDK 17)…",
+            lambda: privileged(["--apt-online", "openjdk-17-jdk"]),
+            lambda result: (handle_result(result, "Java (JDK 17) установлен",
                                           kege_status), refresh_kege()))
 
-    ttk.Button(env_frame, text="Установить среды программирования",
-               command=install_env).pack(anchor="w", pady=(6, 0))
+    def install_codeblocks():
+        run_in_thread(
+            "Установка Code::Blocks…",
+            lambda: privileged(["--apt-online", "codeblocks"]),
+            lambda result: (handle_result(result, "Code::Blocks установлен",
+                                          kege_status), refresh_kege()))
+
+    def install_devcpp():
+        run_in_thread(
+            "Установка Dev-C++…",
+            lambda: privileged(["--apt-online", "devcpp"]),
+            lambda result: (handle_result(result, "Dev-C++ установлен", kege_status),
+                            refresh_kege()))
+
+    def install_fpc():
+        run_in_thread(
+            "Установка Free Pascal…",
+            lambda: privileged(["--apt-online", "fpc"]),
+            lambda result: (handle_result(result, "Free Pascal установлен",
+                                          kege_status), refresh_kege()))
+
+    env_buttons = ttk.Frame(env_frame)
+    env_buttons.pack(fill="x", pady=(6, 0))
+    ttk.Button(env_buttons, text="Установить Python 3",
+               command=install_python).pack(side="left")
+    ttk.Button(env_buttons, text="Установить G++",
+               command=install_gpp).pack(side="left", padx=6)
+    ttk.Button(env_buttons, text="Установить GDB",
+               command=install_gdb).pack(side="left")
+    ttk.Button(env_buttons, text="Установить Java (JDK)",
+               command=install_java).pack(side="left", padx=6)
+
+    env_buttons2 = ttk.Frame(env_frame)
+    env_buttons2.pack(fill="x", pady=(6, 0))
+    ttk.Button(env_buttons2, text="Установить Code::Blocks",
+               command=install_codeblocks).pack(side="left")
+    ttk.Button(env_buttons2, text="Установить Dev-C++",
+               command=install_devcpp).pack(side="left", padx=6)
+    ttk.Button(env_buttons2, text="Установить Free Pascal",
+               command=install_fpc).pack(side="left")
 
     text_frame = ttk.LabelFrame(kege_body, text="Текстовые редакторы", padding=8)
     text_frame.pack(fill="x", pady=(6, 0))
