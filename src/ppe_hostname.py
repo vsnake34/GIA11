@@ -1385,6 +1385,14 @@ def gui_main():
     ttk.Button(office_frame, text="Установить альтернативу (R7-Office)",
                command=install_r7).pack(anchor="w", pady=(6, 0))
 
+    def install_pdf():
+        result = privileged(["--apt-online", "okular"])
+        handle_result(result, "PDF-просмотрщик установлен", kege_status)
+        refresh_kege()
+
+    ttk.Button(office_frame, text="Установить PDF-просмотрщик (Okular)",
+               command=install_pdf).pack(anchor="w", pady=(6, 0))
+
     ttk.Button(kege_body, text="Проверить компоненты",
                command=refresh_kege).pack(anchor="w", pady=(6, 0))
 
