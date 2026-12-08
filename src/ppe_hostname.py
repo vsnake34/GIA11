@@ -2403,16 +2403,24 @@ def gui_main():
 
         threading.Thread(target=runner, daemon=True).start()
 
-    def handle_result(result, ok_text, label):
+    def handle_result(result, ok_text, label, notify=True):
         if result.returncode == 0 and result.stdout.startswith("OK"):
             parts = result.stdout.strip().split("\t")
             label.configure(text=ok_text + (": " + parts[1] if len(parts) > 1 else ""),
                             foreground="#1b6b1b")
+            if notify:
+                messagebox.showinfo(APP_TITLE, ok_text)
         elif result.returncode in (126, 127):
             label.configure(text="Ввод пароля отменён", foreground="#8a6d00")
+            if notify:
+                messagebox.showwarning(APP_TITLE, "Ввод пароля отменён.")
         else:
             detail = (result.stdout or result.stderr).strip().replace("ERROR\t", "")
-            label.configure(text=detail or "Ошибка", foreground="#b00020")
+            if len(detail) > 1500:
+                detail = detail[-1500:]
+            label.configure(text=(detail or "Ошибка")[:200], foreground="#b00020")
+            messagebox.showerror(APP_TITLE, "Операция завершилась ошибкой:\n\n" +
+                                 (detail or "Неизвестная ошибка"))
 
     for index, arg in enumerate(sys.argv):
         if arg == "--tab" and index + 1 < len(sys.argv):
