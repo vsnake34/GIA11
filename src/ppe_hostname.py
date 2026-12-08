@@ -917,10 +917,19 @@ def helper_main(argv):
             return 0
         if action == "--apt-online":
             names = [item for item in payload.split("|") if item]
-            result = run(["apt-get", "install", "-y"] + names,
-                         env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
+            env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+            result = run(["apt-get", "install", "-y"] + names, env=env)
+            text = (result.stdout or "") + (result.stderr or "")
+            lower = text.lower()
+            if result.returncode != 0 and (
+                    "unable to locate" in lower or "невозможно найти" in lower
+                    or "не удалось найти" in lower):
+                restore_apt_repos()
+                run(["apt-get", "update", "-y"], env=env, timeout=600)
+                result = run(["apt-get", "install", "-y"] + names, env=env)
+                text = (result.stdout or "") + (result.stderr or "")
             if result.returncode != 0:
-                raise RuntimeError((result.stderr or result.stdout or "")[-600:])
+                raise RuntimeError(text[-800:])
             print("OK\t" + ",".join(names))
             return 0
         if action == "--touchpad-persist":
@@ -2419,8 +2428,15 @@ def gui_main():
             if len(detail) > 1500:
                 detail = detail[-1500:]
             label.configure(text=(detail or "Ошибка")[:200], foreground="#b00020")
-            messagebox.showerror(APP_TITLE, "Операция завершилась ошибкой:\n\n" +
-                                 (detail or "Неизвестная ошибка"))
+            message = "Операция завершилась ошибкой:\n\n" + (detail or "Неизвестная ошибка")
+            lower_detail = detail.lower()
+            if ("unable to locate" in lower_detail
+                    or "невозможно найти" in lower_detail
+                    or "не удалось найти" in lower_detail):
+                message += ("\n\nПакет не найден в репозиториях. "
+                            "Откройте «Фикс» → «Исправить репозитории (включить сетевые)» "
+                            "и повторите установку.")
+            messagebox.showerror(APP_TITLE, message)
 
     for index, arg in enumerate(sys.argv):
         if arg == "--tab" and index + 1 < len(sys.argv):
