@@ -152,7 +152,8 @@ def current_hostname():
 
 
 def is_installed():
-    return os.path.exists(INSTALLED_HELPER)
+    return (os.path.exists(INSTALLED_HELPER) or
+            os.path.exists(os.path.expanduser("~/.local/bin/ppe-hostname")))
 
 
 def self_path():
@@ -752,16 +753,109 @@ def install_nss_tools():
 
 # ------------------------------------------------------------------- helper
 
+def _invoking_user():
+    """Кто запустил утилиту (для пользовательских ярлыков)."""
+    import pwd
+    uid = os.environ.get("PKEXEC_UID")
+    if uid:
+        try:
+            entry = pwd.getpwuid(int(uid))
+            return entry.pw_name, entry.pw_dir, entry.pw_uid, entry.pw_gid
+        except (KeyError, ValueError):
+            pass
+    user = os.environ.get("SUDO_USER")
+    if user and user != "root":
+        try:
+            entry = pwd.getpwnam(user)
+            return entry.pw_name, entry.pw_dir, entry.pw_uid, entry.pw_gid
+        except KeyError:
+            pass
+    return None, None, None, None
+
+
+def _ensure_dir(path, uid=None, gid=None):
+    if not os.path.isdir(path):
+        os.makedirs(path, exist_ok=True)
+        if uid is not None:
+            try:
+                os.chown(path, uid, gid)
+            except OSError:
+                pass
+
+
+def _write_desktop(path, uid=None, gid=None):
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(DESKTOP_ENTRY)
+    os.chmod(path, 0o644)
+    if uid is not None:
+        try:
+            os.chown(path, uid, gid)
+        except OSError:
+            pass
+
+
 def install_self():
     source = self_path()
     if os.path.abspath(source) != INSTALLED_HELPER:
         shutil.copy2(source, INSTALLED_HELPER)
     os.chmod(INSTALLED_HELPER, 0o755)
-    with open(DESKTOP_PATH, "w", encoding="utf-8") as handle:
-        handle.write(DESKTOP_ENTRY)
-    os.chmod(DESKTOP_PATH, 0o644)
+
+    _ensure_dir(os.path.dirname(DESKTOP_PATH))
+    _write_desktop(DESKTOP_PATH)
+
+    user, home, uid, gid = _invoking_user()
+    if home:
+        local_apps = os.path.join(home, ".local", "share", "applications")
+        _ensure_dir(os.path.join(home, ".local"), uid, gid)
+        _ensure_dir(os.path.join(home, ".local", "share"), uid, gid)
+        _ensure_dir(local_apps, uid, gid)
+        _write_desktop(os.path.join(local_apps, "ppe-hostname.desktop"), uid, gid)
+
+        fly_menu = os.path.join(home, ".fly", "startmenu", "systemapps")
+        _ensure_dir(os.path.join(home, ".fly"), uid, gid)
+        _ensure_dir(os.path.join(home, ".fly", "startmenu"), uid, gid)
+        _ensure_dir(fly_menu, uid, gid)
+        _write_desktop(os.path.join(fly_menu, "ppe-hostname.desktop"), uid, gid)
+
+        fly_utility = os.path.join(home, ".fly", "startmenu2", "utility")
+        _ensure_dir(os.path.join(home, ".fly", "startmenu2"), uid, gid)
+        _ensure_dir(fly_utility, uid, gid)
+        _write_desktop(os.path.join(fly_utility, "ppe-hostname.desktop"), uid, gid)
+
+        if shutil.which("update-desktop-database"):
+            run(["update-desktop-database", local_apps])
+        if shutil.which("kbuildsycoca5"):
+            run(["sudo", "-u", user, "kbuildsycoca5", "--noincremental"])
+
     if shutil.which("update-desktop-database"):
         run(["update-desktop-database", "/usr/share/applications"])
+
+
+def install_user():
+    """Установка ярлыка без root: в профиль текущего пользователя."""
+    home = os.path.expanduser("~")
+    target = os.path.join(home, ".local", "bin", "ppe-hostname")
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    source = self_path()
+    if os.path.abspath(source) != os.path.abspath(target):
+        shutil.copy2(source, target)
+    os.chmod(target, 0o755)
+
+    entry = DESKTOP_ENTRY.replace("Exec=/usr/local/bin/ppe-hostname",
+                                  "Exec=" + target)
+    targets = [
+        os.path.join(home, ".local", "share", "applications", "ppe-hostname.desktop"),
+        os.path.join(home, ".fly", "startmenu", "systemapps", "ppe-hostname.desktop"),
+        os.path.join(home, ".fly", "startmenu2", "utility", "ppe-hostname.desktop"),
+    ]
+    for path in targets:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(entry)
+        os.chmod(path, 0o644)
+    if shutil.which("update-desktop-database"):
+        run(["update-desktop-database", os.path.dirname(targets[0])])
+    return target
 
 
 def helper_main(argv):
@@ -771,6 +865,10 @@ def helper_main(argv):
         if action == "--install":
             install_self()
             print("OK\tinstalled")
+            return 0
+        if action == "--install-user":
+            path = install_user()
+            print("OK\t" + path)
             return 0
         if action == "--apply":
             new_name = payload.strip().lower()
@@ -2180,14 +2278,32 @@ def gui_main():
         def do_install():
             result = privileged(["--install"])
             if result.returncode == 0:
-                messagebox.showinfo(APP_TITLE, "Утилита установлена, ярлык добавлен в меню.")
+                messagebox.showinfo(
+                    APP_TITLE,
+                    "Утилита установлена, ярлык добавлен в меню.\n"
+                    "Если пункта не видно — перезайдите в сеанс или запустите "
+                    "программу из меню «Программы».")
                 install_frame.pack_forget()
             else:
                 messagebox.showerror(APP_TITLE, "Не удалось установить:\n" +
                                      (result.stdout or result.stderr).strip())
 
+        def do_install_user():
+            result = run([self_path(), "--install-user"])
+            if result.returncode == 0:
+                messagebox.showinfo(
+                    APP_TITLE,
+                    "Ярлык добавлен в меню (для текущего пользователя).\n"
+                    "Откройте «Настройка АРМ ППЭ» из меню «Программы».")
+                install_frame.pack_forget()
+            else:
+                messagebox.showerror(APP_TITLE, "Не удалось установить ярлык:\n" +
+                                     (result.stdout or result.stderr).strip())
+
         ttk.Button(install_frame, text="Установить ярлык в меню (один раз)",
                    command=do_install).pack(side="right")
+        ttk.Button(install_frame, text="Установить без пароля (для меня)",
+                   command=do_install_user).pack(side="right", padx=8)
 
     footer = ttk.Frame(bottom)
     footer.pack(fill="x")
@@ -2682,6 +2798,8 @@ def self_test():
 
 def main():
     argv = sys.argv[1:]
+    if argv and argv[0] == "--install-user":
+        return helper_main(argv)
     if argv and argv[0] in ("--apply", "--install", "--net-static", "--net-dhcp",
                             "--apt-install", "--panasonic-install",
                             "--install-pantum", "--install-panasonic", "--install-xerox",
