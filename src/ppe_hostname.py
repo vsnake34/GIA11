@@ -822,6 +822,20 @@ def helper_main(argv):
             path = save_touchpad_xorg()
             print("OK\t" + path)
             return 0
+        if action == "--fix-polkit":
+            user = os.environ.get("SUDO_USER") or ""
+            uid = os.environ.get("PKEXEC_UID")
+            if uid:
+                try:
+                    import pwd
+                    user = pwd.getpwuid(int(uid)).pw_name
+                except Exception:  # noqa: BLE001
+                    pass
+            if not user or user == "root":
+                user = "k1"
+            path = install_polkit_rule(user)
+            print("OK\t" + path)
+            return 0
         if action == "--fix-repos":
             restore_apt_repos()
             result = run(["apt-get", "update", "-y"],
@@ -1785,6 +1799,37 @@ def gui_main():
     ttk.Label(fix_body, text="Исправление типовых проблем",
               font=("Sans", 12, "bold")).pack(anchor="w")
 
+    polkit_frame = ttk.LabelFrame(fix_body, text="Права polkit (сеть)", padding=8)
+    polkit_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(polkit_frame,
+              text="Если при сохранении сетевых настроек появляется ошибка polkit "
+                   "(«Не авторизован»), кнопка выдаёт права текущему пользователю.",
+              wraplength=780, foreground="#444444").pack(anchor="w")
+
+    polkit_info = tk.Text(polkit_frame, height=3, wrap="word", font=("Monospace", 9),
+                          state="disabled", background="#f7f7f7")
+    polkit_info.pack(fill="x", pady=(6, 0))
+    polkit_status = status_label(polkit_frame)
+    polkit_status.pack(anchor="w", pady=(4, 0))
+
+    def refresh_polkit():
+        polkit_info.configure(state="normal")
+        polkit_info.delete("1.0", "end")
+        polkit_info.insert("end", polkit_status_text())
+        polkit_info.configure(state="disabled")
+
+    root.after(700, refresh_polkit)
+
+    def fix_polkit():
+        run_in_thread(
+            "Исправление прав polkit…",
+            lambda: privileged(["--fix-polkit"]),
+            lambda result: (handle_result(result, "Права polkit выданы", polkit_status),
+                            refresh_polkit()))
+
+    ttk.Button(polkit_frame, text="Исправить права polkit (сеть)",
+               command=fix_polkit).pack(anchor="w", pady=(6, 0))
+
     repos_frame = ttk.LabelFrame(fix_body, text="Репозитории apt", padding=8)
     repos_frame.pack(fill="x", pady=(6, 0))
     ttk.Label(repos_frame,
@@ -2330,6 +2375,41 @@ deb https://download.astralinux.ru/astra/stable/1.8_x86-64/repository-extended/ 
 """
 
 
+def polkit_status_text():
+    user = os.environ.get("USER") or "пользователь"
+    result = run(["pkcheck", "--action-id",
+                  "org.freedesktop.NetworkManager.settings.modify.system",
+                  "--process", str(os.getpid())])
+    if result.returncode == 0:
+        state = "разрешено (смена сети без пароля)"
+    elif result.returncode == 1:
+        state = "запрещено — нажмите «Исправить права polkit (сеть)»"
+    elif result.returncode == 2:
+        state = "требуется пароль администратора"
+    else:
+        state = "не удалось проверить (код %d)" % result.returncode
+    return "Пользователь: %s\nПрава NetworkManager: %s" % (user, state)
+
+
+def install_polkit_rule(user):
+    rules_dir = "/etc/polkit-1/rules.d"
+    os.makedirs(rules_dir, exist_ok=True)
+    path = os.path.join(rules_dir, "00-nm-%s.rules" % user)
+    content = (
+        "// NetworkManager для пользователя %s (создано утилитой настройки АРМ ППЭ)\n"
+        "polkit.addRule(function(action, subject) {\n"
+        "    if (subject.user == \"%s\" &&\n"
+        "        action.id.indexOf(\"org.freedesktop.NetworkManager.\") === 0) {\n"
+        "        return polkit.Result.YES;\n"
+        "    }\n"
+        "});\n" % (user, user)
+    )
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(content)
+    os.chmod(path, 0o644)
+    return path
+
+
 def apt_repos_text():
     if not os.path.exists(APT_SOURCES):
         return "sources.list не найден"
@@ -2489,6 +2569,7 @@ def main():
                             "--apt-install", "--panasonic-install",
                             "--install-pantum", "--install-panasonic", "--install-xerox",
                             "--touchpad-persist", "--apt-online", "--fix-dpkg", "--fix-repos",
+                            "--fix-polkit",
                             "--wifi-connect",
                             "--env-proxy", "--env-proxy-off", "--cert-system",
                             "--nss-tools"):
