@@ -169,13 +169,20 @@ def _askpass():
     return path
 
 
+def helper_target():
+    """Путь к существующему helper для запуска от root."""
+    if os.path.exists(INSTALLED_HELPER):
+        return INSTALLED_HELPER
+    return self_path()
+
+
 def privileged(extra_args):
     """Выполнить helper от root: pkexec, иначе sudo + zenity."""
     args = list(extra_args)
     if args and args[0] == "--install":
         target = self_path()
     else:
-        target = INSTALLED_HELPER if is_installed() else self_path()
+        target = helper_target()
     command = [target] + args
 
     pkexec_result = None
