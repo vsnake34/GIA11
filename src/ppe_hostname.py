@@ -62,6 +62,10 @@ PANAKVS_URL = ("http://bugs.rosalinux.ru/rosa/repo-archive/rosa13/rosa13/"
 RUTOKEN_URL = ("https://download.rutoken.ru/Rutoken/PKCS11Lib/Current/Linux/x64/librtpkcs11ecp.so")
 DEVCPP_URL = "https://easyastra.ru/store1.8/devcpp.deb"
 FOXIT_URL = "https://easyastra.ru/store1.8/foxitreader.deb"
+# Этих пакетов нет в репозиториях Astra — они лежат в магазине easyastra.ru
+CODEBLOCKS_URL = "https://easyastra.ru/store1.8/codeblocks.deb"
+PYCHARM_URL = "https://easyastra.ru/store1.8/pycharm.deb"
+R7OFFICE_URL = "https://easyastra.ru/store1.8/r7-office.deb"
 LIBJPEG_URL = ("http://archive.ubuntu.com/ubuntu/pool/main/libj/"
                "libjpeg-turbo/libjpeg-turbo8_2.1.2-0ubuntu1_amd64.deb")
 
@@ -754,10 +758,23 @@ def fetch_pantum_files():
     return [jpeg, sane[0], printer[0]]
 
 
-def fetch_package(url, filename):
-    tmpdir = tempfile.mkdtemp(prefix="pkg-")
+def fetch_package(url, filename, timeout=1800):
+    """Скачать пакет во временный каталог.
+
+    /tmp часто смонтирован как tmpfs (в память), а PyCharm и R7-Office весят
+    по ~450 МБ — поэтому качаем в /var/tmp на диске, с откатом на /tmp.
+    """
+    base = "/var/tmp" if os.path.isdir("/var/tmp") else None
+    try:
+        tmpdir = tempfile.mkdtemp(prefix="ppe-pkg-", dir=base)
+    except OSError:
+        tmpdir = tempfile.mkdtemp(prefix="ppe-pkg-")
     path = os.path.join(tmpdir, filename)
-    download_file(url, path, timeout=600)
+    try:
+        download_file(url, path, timeout=timeout)
+    except Exception:  # noqa: BLE001
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        raise
     return path
 
 
@@ -1866,18 +1883,17 @@ def gui_main():
 
     def install_codeblocks():
         run_in_thread(
-            "Установка Code::Blocks…",
-            lambda: privileged(["--apt-online", "codeblocks"]),
+            "Скачивание и установка Code::Blocks (8 МБ)…",
+            install_from_store(CODEBLOCKS_URL, "codeblocks.deb"),
             lambda result: (handle_result(result, "Code::Blocks установлен",
-                                          kege_status), refresh_kege()))
+                                          kege_status), refresh_kege()),
+            failed=lambda error: messagebox.showerror(
+                APP_TITLE, "Не удалось установить Code::Blocks:\n" + str(error)))
 
     def install_devcpp():
-        def work():
-            path = fetch_package(DEVCPP_URL, "devcpp.deb")
-            return privileged(["--apt-install", path])
-
         run_in_thread(
-            "Скачивание и установка Dev-C++…", work,
+            "Скачивание и установка Dev-C++…",
+            install_from_store(DEVCPP_URL, "devcpp.deb"),
             lambda result: (handle_result(result, "Dev-C++ установлен",
                                           kege_status), refresh_kege()),
             failed=lambda error: messagebox.showerror(
@@ -1912,18 +1928,21 @@ def gui_main():
 
     def install_pycharm():
         run_in_thread(
-            "Установка PyCharm…",
-            lambda: privileged(["--apt-online", "pycharm"]),
+            "Скачивание и установка PyCharm (442 МБ)…",
+            install_from_store(PYCHARM_URL, "pycharm.deb"),
             lambda result: (handle_result(result, "PyCharm установлен", kege_status),
-                            refresh_kege()))
+                            refresh_kege()),
+            failed=lambda error: messagebox.showerror(
+                APP_TITLE, "Не удалось установить PyCharm:\n" + str(error)))
 
     env_buttons3 = ttk.Frame(env_frame)
     env_buttons3.pack(fill="x", pady=(6, 0))
     ttk.Button(env_buttons3, text="Установить PyCharm",
                command=install_pycharm).pack(side="left")
     ttk.Label(env_frame,
-              text="Dev-C++ и Foxit Reader скачиваются с easyastra.ru — "
-                   "в репозиториях Astra их нет.",
+              text="Code::Blocks, Dev-C++, PyCharm, R7-Office и Foxit Reader "
+                   "скачиваются из магазина easyastra.ru — в репозиториях Astra "
+                   "этих пакетов нет.",
               wraplength=780, foreground="#8a6d00").pack(anchor="w", pady=(6, 0))
 
     text_frame = ttk.LabelFrame(kege_body, text="Текстовые редакторы", padding=8)
@@ -2084,10 +2103,12 @@ def gui_main():
 
     def install_r7():
         run_in_thread(
-            "Установка R7-Office…",
-            lambda: privileged(["--apt-online", "r7-office"]),
+            "Скачивание и установка R7-Office (458 МБ)…",
+            install_from_store(R7OFFICE_URL, "r7-office.deb"),
             lambda result: (handle_result(result, "R7-Office установлен",
-                                          kege_status), refresh_kege()))
+                                          kege_status), refresh_kege()),
+            failed=lambda error: messagebox.showerror(
+                APP_TITLE, "Не удалось установить R7-Office:\n" + str(error)))
 
     ttk.Button(office_frame, text="Установить офисные программы (LibreOffice)",
                command=install_office).pack(anchor="w", pady=(6, 0))
@@ -2102,12 +2123,9 @@ def gui_main():
                             refresh_kege()))
 
     def install_foxit():
-        def work():
-            path = fetch_package(FOXIT_URL, "foxitreader.deb")
-            return privileged(["--apt-install", path])
-
         run_in_thread(
-            "Скачивание и установка Foxit Reader…", work,
+            "Скачивание и установка Foxit Reader…",
+            install_from_store(FOXIT_URL, "foxitreader.deb"),
             lambda result: (handle_result(result, "Foxit Reader установлен",
                                           kege_status), refresh_kege()),
             failed=lambda error: messagebox.showerror(
@@ -2655,6 +2673,16 @@ def gui_main():
             done(result)
 
         threading.Thread(target=runner, daemon=True).start()
+
+    def install_from_store(url, filename):
+        """Скачать .deb из магазина Astra, поставить его и убрать файл."""
+        def work():
+            path = fetch_package(url, filename)
+            try:
+                return privileged(["--apt-install", path])
+            finally:
+                shutil.rmtree(os.path.dirname(path), ignore_errors=True)
+        return work
 
     def handle_result(result, ok_text, label, notify=True):
         if result.returncode == 0 and result.stdout.startswith("OK"):

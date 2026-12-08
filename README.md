@@ -123,6 +123,25 @@ drivers/ipp-usb.deb           # ipp-usb (Xerox B205 по USB)
 Официальные сайты производителей могут требовать регистрации, поэтому
 в утилите используются доступные зеркала и репозитории.
 
+## Программы для КЕГЭ из магазина Astra
+
+Пакетов `codeblocks`, `pycharm`, `r7-office`, `devcpp` и `foxitreader` нет
+в репозиториях Astra Linux 1.8 (ни в main, ни в extended). Утилита скачивает
+их из магазина `easyastra.ru/store1.8/` и ставит через apt — зависимости
+подтягиваются из репозиториев. Для этих кнопок нужен интернет.
+
+| Кнопка | Пакет | Размер |
+|---|---|---|
+| Code::Blocks | `codeblocks.deb` | ~9 МБ |
+| Dev-C++ | `devcpp.deb` | ~7 МБ |
+| PyCharm | `pycharm.deb` | ~442 МБ |
+| R7-Office | `r7-office.deb` | ~458 МБ |
+| Foxit Reader | `foxitreader.deb` | ~10 МБ |
+
+Остальное (Python 3, G++, GDB, JDK 17, Kate, Gedit, GIMP, Inkscape,
+KolourPaint, 7-Zip, Ark, Nautilus, Caja, MC, LibreOffice, Okular,
+PDF Arranger, qpdf) ставится обычным `apt-get install` из репозиториев Astra.
+
 ## Установка (рекомендуется)
 
 1. Скачайте из **Releases** файл `ppe-hostname_<версия>_amd64.deb`.
