@@ -932,6 +932,8 @@ def helper_main(argv):
             if not user or user == "root":
                 user = "k1"
             path = install_timedate_rule(user)
+            run(["systemctl", "try-restart", "polkit"])
+            time.sleep(1)
             print("OK\t" + path)
             return 0
         if action == "--fix-polkit":
@@ -2269,37 +2271,37 @@ def gui_main():
 
     # ----- общий статус / установка
     install_frame = ttk.Frame(bottom)
+
+    def do_install():
+        result = privileged(["--install"])
+        if result.returncode == 0:
+            messagebox.showinfo(
+                APP_TITLE,
+                "Утилита установлена, ярлык добавлен в меню.\n"
+                "Если пункта не видно — перезайдите в сеанс или запустите "
+                "программу из меню «Программы».")
+            install_frame.pack_forget()
+        else:
+            messagebox.showerror(APP_TITLE, "Не удалось установить:\n" +
+                                 (result.stdout or result.stderr).strip())
+
+    def do_install_user():
+        result = run([self_path(), "--install-user"])
+        if result.returncode == 0:
+            messagebox.showinfo(
+                APP_TITLE,
+                "Ярлык добавлен в меню (для текущего пользователя).\n"
+                "Откройте «Настройка АРМ ППЭ» из меню «Программы».")
+            install_frame.pack_forget()
+        else:
+            messagebox.showerror(APP_TITLE, "Не удалось установить ярлык:\n" +
+                                 (result.stdout or result.stderr).strip())
+
     if not is_installed():
         install_frame.pack(fill="x", pady=(0, 6))
         ttk.Label(install_frame,
                   text="Утилита запущена не из системы. Установите ярлык в меню, "
                        "чтобы ей могли пользоваться специалисты.").pack(side="left")
-
-        def do_install():
-            result = privileged(["--install"])
-            if result.returncode == 0:
-                messagebox.showinfo(
-                    APP_TITLE,
-                    "Утилита установлена, ярлык добавлен в меню.\n"
-                    "Если пункта не видно — перезайдите в сеанс или запустите "
-                    "программу из меню «Программы».")
-                install_frame.pack_forget()
-            else:
-                messagebox.showerror(APP_TITLE, "Не удалось установить:\n" +
-                                     (result.stdout or result.stderr).strip())
-
-        def do_install_user():
-            result = run([self_path(), "--install-user"])
-            if result.returncode == 0:
-                messagebox.showinfo(
-                    APP_TITLE,
-                    "Ярлык добавлен в меню (для текущего пользователя).\n"
-                    "Откройте «Настройка АРМ ППЭ» из меню «Программы».")
-                install_frame.pack_forget()
-            else:
-                messagebox.showerror(APP_TITLE, "Не удалось установить ярлык:\n" +
-                                     (result.stdout or result.stderr).strip())
-
         ttk.Button(install_frame, text="Установить ярлык в меню (один раз)",
                    command=do_install).pack(side="right")
         ttk.Button(install_frame, text="Установить без пароля (для меня)",
@@ -2317,6 +2319,8 @@ def gui_main():
     telegram.bind("<Button-1>",
                   lambda event: webbrowser.open("https://t.me/ViperSnakeTG"))
 
+    ttk.Button(footer, text="Ярлык в меню",
+               command=do_install_user).pack(side="right", padx=8)
     ttk.Button(footer, text="Закрыть", command=root.destroy).pack(side="right")
 
     def busy_start(text):
@@ -2629,13 +2633,15 @@ def install_timedate_rule(user):
     os.makedirs(rules_dir, exist_ok=True)
     path = os.path.join(rules_dir, "00-timedate-%s.rules" % user)
     content = (
-        "// Изменение времени/часового пояса для пользователя %s\n"
+        "// Изменение времени/часового пояса (создано утилитой настройки АРМ ППЭ)\n"
         "polkit.addRule(function(action, subject) {\n"
-        "    if (subject.user == \"%s\" &&\n"
-        "        action.id.indexOf(\"org.freedesktop.timedate1.\") === 0) {\n"
-        "        return polkit.Result.YES;\n"
+        "    if (action.id.indexOf(\"org.freedesktop.timedate1.\") === 0) {\n"
+        "        if (subject.user == \"%s\" || subject.isInGroup(\"astra-admin\") ||\n"
+        "            (subject.local && subject.active)) {\n"
+        "            return polkit.Result.YES;\n"
+        "        }\n"
         "    }\n"
-        "});\n" % (user, user)
+        "});\n" % user
     )
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(content)
