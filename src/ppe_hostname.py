@@ -928,6 +928,21 @@ def install_user():
     return target
 
 
+def configure_pending_packages():
+    """Донастроить пакеты после убитого apt: иначе система останется полусобранной."""
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+    try:
+        result = run(["dpkg", "--configure", "-a"], env=env, timeout=APT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return ("Пакеты донастроить не успели — откройте «Фикс» → "
+                "«Починить dpkg/apt» и дождитесь завершения.")
+    output = ((result.stderr or "") + (result.stdout or "")).strip()
+    if result.returncode == 0:
+        return "Распакованные до обрыва пакеты донастроены (dpkg --configure -a)."
+    return ("Донастроить все пакеты не удалось — «Фикс» → «Починить dpkg/apt»."
+            + ("\n" + output[-600:] if output else ""))
+
+
 def helper_main(argv):
     action = argv[0]
     payload = argv[1] if len(argv) > 1 else ""
@@ -1149,10 +1164,13 @@ def helper_main(argv):
         command = (error.cmd if isinstance(error.cmd, str)
                    else " ".join(error.cmd or []))
         minutes = int((error.timeout or 0) // 60) or 1
-        print("ERROR\tОперация не уложилась в %d мин (%s).\n"
-              "Пакет мог установиться не до конца: повторите действие, "
-              "а если apt ругается на блокировку — «Фикс» → «Починить dpkg/apt»."
-              % (minutes, command))
+        message = "Операция не уложилась в %d мин (%s)." % (minutes, command)
+        if "apt" in command or "dpkg" in command:
+            # apt убили посреди транзакции: пакеты распакованы, но не настроены
+            message += "\n" + configure_pending_packages()
+        else:
+            message += "\nОперация прервана по таймауту — повторите её."
+        print("ERROR\t" + message)
         return 1
     except Exception as error:  # noqa: BLE001
         print("ERROR\t" + str(error))
