@@ -1674,11 +1674,15 @@ def gui_main():
                                           kege_status), refresh_kege()))
 
     def install_devcpp():
-        run_in_thread(
-            "Установка Dev-C++…",
-            lambda: privileged(["--apt-online", "devcpp"]),
-            lambda result: (handle_result(result, "Dev-C++ установлен", kege_status),
-                            refresh_kege()))
+        path = filedialog.askopenfilename(
+            title="Выберите пакет Dev-C++ (.deb)",
+            filetypes=[("Пакет Debian", "*.deb")])
+        if path:
+            run_in_thread(
+                "Установка Dev-C++…",
+                lambda: privileged(["--apt-install", path]),
+                lambda result: (handle_result(result, "Dev-C++ установлен",
+                                              kege_status), refresh_kege()))
 
     def install_fpc():
         run_in_thread(
@@ -1702,7 +1706,7 @@ def gui_main():
     env_buttons2.pack(fill="x", pady=(6, 0))
     ttk.Button(env_buttons2, text="Установить Code::Blocks",
                command=install_codeblocks).pack(side="left")
-    ttk.Button(env_buttons2, text="Установить Dev-C++",
+    ttk.Button(env_buttons2, text="Dev-C++ (из файла)…",
                command=install_devcpp).pack(side="left", padx=6)
     ttk.Button(env_buttons2, text="Установить Free Pascal",
                command=install_fpc).pack(side="left")
@@ -1718,6 +1722,10 @@ def gui_main():
     env_buttons3.pack(fill="x", pady=(6, 0))
     ttk.Button(env_buttons3, text="Установить PyCharm",
                command=install_pycharm).pack(side="left")
+    ttk.Label(env_frame,
+              text="Dev-C++ и Foxit Reader отсутствуют в репозиториях Astra — "
+                   "для них выберите установочный .deb.",
+              wraplength=780, foreground="#8a6d00").pack(anchor="w", pady=(6, 0))
 
     text_frame = ttk.LabelFrame(kege_body, text="Текстовые редакторы", padding=8)
     text_frame.pack(fill="x", pady=(6, 0))
@@ -1895,11 +1903,15 @@ def gui_main():
                             refresh_kege()))
 
     def install_foxit():
-        run_in_thread(
-            "Установка Foxit Reader…",
-            lambda: privileged(["--apt-online", "foxitreader"]),
-            lambda result: (handle_result(result, "Foxit Reader установлен",
-                                          kege_status), refresh_kege()))
+        path = filedialog.askopenfilename(
+            title="Выберите пакет Foxit Reader (.deb)",
+            filetypes=[("Пакет Debian", "*.deb")])
+        if path:
+            run_in_thread(
+                "Установка Foxit Reader…",
+                lambda: privileged(["--apt-install", path]),
+                lambda result: (handle_result(result, "Foxit Reader установлен",
+                                              kege_status), refresh_kege()))
 
     def install_pdfarranger():
         run_in_thread(
@@ -1919,7 +1931,7 @@ def gui_main():
     pdf_buttons.pack(fill="x", pady=(6, 0))
     ttk.Button(pdf_buttons, text="Установить Okular",
                command=install_okular).pack(side="left")
-    ttk.Button(pdf_buttons, text="Установить Foxit Reader",
+    ttk.Button(pdf_buttons, text="Foxit Reader (из файла)…",
                command=install_foxit).pack(side="left", padx=6)
 
     pdf_buttons2 = ttk.Frame(office_frame)
