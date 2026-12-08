@@ -149,6 +149,17 @@ def drop_temp(env):
                 pass
 
 
+def exec_app(script, args, env):
+    """Перезапустить интерпретатор на основном скрипте.
+
+    sys.executable бывает пустым, если процесс запущен без PATH: тогда argv[0]
+    для execve получился бы пустой строкой. os.execvpe ищет "python3" в PATH
+    и переживает пустой sys.executable.
+    """
+    executable = sys.executable or "python3"
+    os.execvpe(executable, [executable, script] + list(args), env)
+
+
 def main():
     script = os.environ.get("PPE_TEMP")
     archive = os.environ.get("PPE_PAYLOAD")
@@ -172,7 +183,7 @@ def main():
     drop_temp(os.environ if env is None else env)
     if env is None:
         env = dict(os.environ)
-    os.execve(sys.executable, [sys.executable, script] + sys.argv[1:], env)
+    exec_app(script, sys.argv[1:], env)
     return 1
 
 
@@ -182,5 +193,5 @@ if __name__ == "__main__":
     except Exception:  # noqa: BLE001 - вшитый рантайм не должен ломать запуск
         script = os.environ.get("PPE_TEMP")
         if script and os.path.exists(script):
-            os.execv(sys.executable, [sys.executable, script] + sys.argv[1:])
+            exec_app(script, sys.argv[1:], dict(os.environ))
         raise

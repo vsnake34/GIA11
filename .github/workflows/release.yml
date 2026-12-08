@@ -41,6 +41,14 @@ jobs:
           ./build.sh
           ls -lh ppe-hostname
 
+      - name: "Пакеты: .deb и tar.gz"
+        run: |
+          chmod +x tools/build-deb.sh
+          ./tools/build-deb.sh "${GITHUB_REF_NAME#v}" ppe-hostname
+          tar --owner=0 --group=0 -czf ppe-hostname-linux-x86_64.tar.gz ppe-hostname
+          ls -lh ppe-hostname ppe-hostname-linux-x86_64.tar.gz build/*.deb
+          dpkg-deb -c build/*.deb
+
       - name: "Smoke: встроенный скрипт запускается"
         run: |
           ./ppe-hostname --check-net 10.0.0.5 255.255.255.0 10.0.0.1 8.8.8.8
@@ -72,15 +80,40 @@ jobs:
             exit 1
           fi
 
+      - name: "Smoke: запуск без PATH (как из файлового менеджера)"
+        run: |
+          set +e
+          output=$(xvfb-run -a sh -c 'unset PATH; ./ppe-hostname --self-test' 2>&1)
+          rc=$?
+          echo "$output"
+          if [ "$rc" -ne 0 ]; then
+            echo "::error title=запуск без PATH::$(printf '%s' "$output" | tr '\n' '|' | cut -c1-900)"
+            exit 1
+          fi
+
+      - name: "Smoke: установка .deb и запуск из /usr/local/bin"
+        run: |
+          dpkg -i build/ppe-hostname_*_amd64.deb
+          /usr/local/bin/ppe-hostname --check-net 10.0.0.5 255.255.255.0 10.0.0.1 8.8.8.8
+          xvfb-run -a /usr/local/bin/ppe-hostname --self-test
+          test -f /usr/share/applications/ppe-hostname.desktop
+          grep -q "Exec=/usr/local/bin/ppe-hostname" /usr/share/applications/ppe-hostname.desktop
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ppe-hostname
-          path: ppe-hostname
+          path: |
+            ppe-hostname
+            ppe-hostname-linux-x86_64.tar.gz
+            build/*.deb
 
       - name: Create release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: ppe-hostname
+          files: |
+            ppe-hostname
+            ppe-hostname-linux-x86_64.tar.gz
+            build/ppe-hostname_*_amd64.deb
           generate_release_notes: true

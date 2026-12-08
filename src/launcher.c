@@ -91,6 +91,14 @@ int main(int argc, char **argv)
     exe[n] = '\0';
     setenv("PPE_SELF", exe, 1);
 
+    /* Файловые менеджеры и самодельные ярлыки иногда запускают программу
+     * с пустым PATH. Тогда execvp не найдёт python3, а интерпретатор,
+     * запущенный без PATH, не сможет определить sys.executable и упадёт.
+     * Подставляем системный путь, не затирая существующий. */
+    const char *path_env = getenv("PATH");
+    if (path_env == NULL || path_env[0] == '\0')
+        setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1);
+
     char script_path[] = "/tmp/ppe-src-XXXXXX";
     if (write_blob(script_path, script_py, script_py_len) != 0) {
         perror("mkstemp");
