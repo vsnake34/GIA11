@@ -49,6 +49,11 @@ DEFAULT_HOSTS = "/etc/hosts"
 INSTALLED_HELPER = "/usr/local/bin/ppe-hostname"
 DESKTOP_PATH = "/usr/share/applications/ppe-hostname.desktop"
 NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+# apt с зависимостями (fpc, openjdk, pycharm, кодеки) качается и ставится
+# минутами: стандартных 120 секунд не хватало, и установка обрывалась
+# «по таймауту», хотя пакет уже качался.
+APT_TIMEOUT = 1800
 CERT_URL = "https://espd.wifi.rt.ru/docs/ca-root.crt"
 PANTUM_URL = ("https://www.prink.it/images/FILES/IT/driver/"
               "Pantum-M6200-M6500-M6550-M6600-MS6000-Series-LINUX-Driver-V1-4-0-tar.gz")
@@ -716,7 +721,8 @@ def write_embedded(b64_text, filename):
     return path
 
 
-def download_file(url, destination, timeout=90):
+def download_file(url, destination, timeout=900):
+    # 90 секунд не хватало на медленных каналах и на больших драйверах
     request = urllib.request.Request(url, headers={"User-Agent": "ppe-hostname"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
         with open(destination, "wb") as handle:
@@ -728,7 +734,7 @@ def fetch_pantum_files():
     import tarfile
     tmpdir = tempfile.mkdtemp(prefix="pantum-")
     archive = os.path.join(tmpdir, "pantum-driver.tar.gz")
-    download_file(PANTUM_URL, archive, timeout=120)
+    download_file(PANTUM_URL, archive, timeout=900)
     with tarfile.open(archive, "r:gz") as handle:
         try:
             handle.extractall(tmpdir, filter="data")
@@ -767,7 +773,8 @@ def install_deb_paths(paths):
     for path in paths:
         directory = os.path.dirname(path) or "."
         name = "./" + os.path.basename(path)
-        result = run(["apt-get", "install", "-y", name], cwd=directory, env=env)
+        result = run(["apt-get", "install", "-y", name], cwd=directory, env=env,
+                         timeout=APT_TIMEOUT)
         if result.returncode != 0:
             raise RuntimeError((result.stderr or result.stdout or "")[-600:])
     return len(paths)
@@ -775,6 +782,7 @@ def install_deb_paths(paths):
 
 def install_panasonic_rpm(rpm):
     run(["apt-get", "install", "-y", "libusb-0.1-4", "rpm"],
+        timeout=APT_TIMEOUT,
         env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
     tmpdir = tempfile.mkdtemp(prefix="panakvs-")
     result = run(["bsdtar", "-xf", rpm, "-C", tmpdir])
@@ -806,6 +814,7 @@ def install_panasonic_rpm(rpm):
 
 def install_nss_tools():
     result = run(["apt-get", "install", "-y", "libnss3-tools"],
+                     timeout=APT_TIMEOUT,
                  env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
     if result.returncode != 0:
         raise RuntimeError((result.stderr or result.stdout or "").strip())
@@ -972,19 +981,22 @@ def helper_main(argv):
         if action == "--apt-online":
             names = [item for item in payload.split("|") if item]
             env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
-            result = run(["apt-get", "install", "-y"] + names, env=env)
+            result = run(["apt-get", "install", "-y"] + names, env=env,
+                         timeout=APT_TIMEOUT)
             text = (result.stdout or "") + (result.stderr or "")
             lower = text.lower()
             if result.returncode != 0 and (
                     "unable to locate" in lower or "невозможно найти" in lower
                     or "не удалось найти" in lower):
                 restore_apt_repos()
-                update = run(["apt-get", "update", "-y"], env=env, timeout=600)
+                update = run(["apt-get", "update", "-y"], env=env,
+                             timeout=APT_TIMEOUT)
                 update_text = (update.stdout or "") + (update.stderr or "")
                 if "failed to fetch" in update_text.lower() or \
                         "не удалось загрузить" in update_text.lower():
                     raise RuntimeError(update_text[-1200:])
-                result = run(["apt-get", "install", "-y"] + names, env=env)
+                result = run(["apt-get", "install", "-y"] + names, env=env,
+                             timeout=APT_TIMEOUT)
                 text = (result.stdout or "") + (result.stderr or "")
             if result.returncode != 0:
                 raise RuntimeError(text[-800:])
@@ -1077,7 +1089,7 @@ def helper_main(argv):
             restore_apt_repos()
             result = run(["apt-get", "update", "-y"],
                          env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"),
-                         timeout=600)
+                         timeout=APT_TIMEOUT)
             output = (result.stdout or "") + (result.stderr or "")
             lower = output.lower()
             if result.returncode != 0 or "failed to fetch" in lower or \
@@ -1094,7 +1106,7 @@ def helper_main(argv):
             ]
             last = None
             for command in commands:
-                last = run(command, env=env, timeout=900)
+                last = run(command, env=env, timeout=APT_TIMEOUT)
             if last is not None and last.returncode != 0:
                 raise RuntimeError((last.stderr or last.stdout or "")[-600:])
             print("OK\tdpkg")
@@ -1133,6 +1145,15 @@ def helper_main(argv):
         if action == "--nss-tools":
             print("OK\t" + install_nss_tools())
             return 0
+    except subprocess.TimeoutExpired as error:  # noqa: BLE001
+        command = (error.cmd if isinstance(error.cmd, str)
+                   else " ".join(error.cmd or []))
+        minutes = int((error.timeout or 0) // 60) or 1
+        print("ERROR\tОперация не уложилась в %d мин (%s).\n"
+              "Пакет мог установиться не до конца: повторите действие, "
+              "а если apt ругается на блокировку — «Фикс» → «Починить dpkg/apt»."
+              % (minutes, command))
+        return 1
     except Exception as error:  # noqa: BLE001
         print("ERROR\t" + str(error))
         return 1
@@ -3133,7 +3154,8 @@ def install_rutoken_library():
 
 def fix_token_service():
     env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
-    run(["apt-get", "install", "-y", "pcscd", "pcsc-tools", "opensc"], env=env)
+    run(["apt-get", "install", "-y", "pcscd", "pcsc-tools", "opensc"],
+        env=env, timeout=APT_TIMEOUT)
     run(["systemctl", "enable", "pcscd"])
     run(["systemctl", "restart", "pcscd"])
     run(["udevadm", "control", "--reload-rules"])
