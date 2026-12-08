@@ -41,11 +41,11 @@ jobs:
           ./build.sh
           ls -lh ppe-hostname
 
-      - name: Smoke: встроенный скрипт запускается
+      - name: "Smoke: встроенный скрипт запускается"
         run: |
           ./ppe-hostname --check-net 10.0.0.5 255.255.255.0 10.0.0.1 8.8.8.8
 
-      - name: Smoke: вшитый Tkinter подключается
+      - name: "Smoke: вшитый Tkinter подключается"
         run: |
           set +e
           output=$(./ppe-hostname --check-deps 2>&1)
@@ -60,7 +60,7 @@ jobs:
             exit 1
           }
 
-      - name: Smoke: окно Tk под виртуальным X
+      - name: "Smoke: окно Tk под виртуальным X"
         run: |
           set +e
           command -v xvfb-run || echo "::warning title=xvfb-run не найден::интерфейс не проверен"
