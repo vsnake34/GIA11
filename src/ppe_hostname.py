@@ -925,7 +925,11 @@ def helper_main(argv):
                     "unable to locate" in lower or "невозможно найти" in lower
                     or "не удалось найти" in lower):
                 restore_apt_repos()
-                run(["apt-get", "update", "-y"], env=env, timeout=600)
+                update = run(["apt-get", "update", "-y"], env=env, timeout=600)
+                update_text = (update.stdout or "") + (update.stderr or "")
+                if "failed to fetch" in update_text.lower() or \
+                        "не удалось загрузить" in update_text.lower():
+                    raise RuntimeError(update_text[-1200:])
                 result = run(["apt-get", "install", "-y"] + names, env=env)
                 text = (result.stdout or "") + (result.stderr or "")
             if result.returncode != 0:
@@ -971,8 +975,11 @@ def helper_main(argv):
             result = run(["apt-get", "update", "-y"],
                          env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"),
                          timeout=600)
-            if result.returncode != 0:
-                raise RuntimeError((result.stderr or result.stdout or "")[-600:])
+            output = (result.stdout or "") + (result.stderr or "")
+            lower = output.lower()
+            if result.returncode != 0 or "failed to fetch" in lower or \
+                    "не удалось загрузить" in lower or "could not connect" in lower:
+                raise RuntimeError(output[-1200:])
             print("OK\trepos")
             return 0
         if action == "--fix-dpkg":
@@ -2021,6 +2028,31 @@ def gui_main():
     ttk.Button(repos_frame, text="Исправить репозитории (включить сетевые)",
                command=fix_repos).pack(anchor="w", pady=(6, 0))
 
+    packages_frame = ttk.LabelFrame(fix_body, text="Доступность пакетов", padding=8)
+    packages_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(packages_frame,
+              text="Показывает, видит ли apt нужные пакеты после обновления репозиториев.",
+              wraplength=780, foreground="#444444").pack(anchor="w")
+    packages_info = tk.Text(packages_frame, height=8, wrap="word",
+                            font=("Monospace", 9), state="disabled",
+                            background="#f7f7f7")
+    packages_info.pack(fill="x", pady=(6, 0))
+
+    def check_packages():
+        def work():
+            return packages_availability_text()
+
+        def done(text):
+            packages_info.configure(state="normal")
+            packages_info.delete("1.0", "end")
+            packages_info.insert("end", text)
+            packages_info.configure(state="disabled")
+
+        run_in_thread("Проверка пакетов…", work, done)
+
+    ttk.Button(packages_frame, text="Проверить доступность пакетов",
+               command=check_packages).pack(anchor="w", pady=(6, 0))
+
     dpkg_frame = ttk.LabelFrame(fix_body, text="Пакетный менеджер (dpkg)", padding=8)
     dpkg_frame.pack(fill="x", pady=(6, 0))
     ttk.Label(dpkg_frame,
@@ -2694,6 +2726,27 @@ def install_timedate_rule(user):
         handle.write(content)
     os.chmod(path, 0o644)
     return path
+
+
+CHECK_PACKAGES = ["qpdf", "pdfarranger", "okular", "foxitreader",
+                 "libreoffice-core", "nautilus", "caja", "pycharm"]
+
+
+def packages_availability_text():
+    lines = []
+    for name in CHECK_PACKAGES:
+        result = run(["apt-cache", "policy", name])
+        candidate = ""
+        for line in result.stdout.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("Кандидат:") or stripped.startswith("Candidate:"):
+                candidate = stripped.split(":", 1)[1].strip()
+                break
+        if candidate and candidate != "(нет)":
+            lines.append("%s: доступен (%s)" % (name, candidate))
+        else:
+            lines.append("%s: НЕТ в репозиториях" % name)
+    return "\n".join(lines)
 
 
 def apt_repos_text():
