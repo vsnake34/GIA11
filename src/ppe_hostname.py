@@ -822,6 +822,20 @@ def helper_main(argv):
             path = save_touchpad_xorg()
             print("OK\t" + path)
             return 0
+        if action == "--fix-timepolkit":
+            user = os.environ.get("SUDO_USER") or ""
+            uid = os.environ.get("PKEXEC_UID")
+            if uid:
+                try:
+                    import pwd
+                    user = pwd.getpwuid(int(uid)).pw_name
+                except Exception:  # noqa: BLE001
+                    pass
+            if not user or user == "root":
+                user = "k1"
+            path = install_timedate_rule(user)
+            print("OK\t" + path)
+            return 0
         if action == "--fix-polkit":
             user = os.environ.get("SUDO_USER") or ""
             uid = os.environ.get("PKEXEC_UID")
@@ -1490,7 +1504,7 @@ def gui_main():
             time.sleep(0.5)
             return items
 
-        run_in_thread("Проверка компонентов…", work, render_kege)
+        run_in_thread("Проверка компонентов…", work, render_kege, dialog=False)
 
     root.after(700, refresh_kege)
 
@@ -1798,6 +1812,36 @@ def gui_main():
     # ----- вкладка «Фикс»
     ttk.Label(fix_body, text="Исправление типовых проблем",
               font=("Sans", 12, "bold")).pack(anchor="w")
+
+    time_frame = ttk.LabelFrame(fix_body, text="Время и дата (polkit)", padding=8)
+    time_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(time_frame,
+              text="Если при смене даты/времени появляется «Ошибка авторизации», "
+                   "кнопка выдаёт права текущему пользователю.",
+              wraplength=780, foreground="#444444").pack(anchor="w")
+    time_info = tk.Text(time_frame, height=2, wrap="word", font=("Monospace", 9),
+                        state="disabled", background="#f7f7f7")
+    time_info.pack(fill="x", pady=(6, 0))
+    time_status = status_label(time_frame)
+    time_status.pack(anchor="w", pady=(4, 0))
+
+    def refresh_time():
+        time_info.configure(state="normal")
+        time_info.delete("1.0", "end")
+        time_info.insert("end", timedate_status_text())
+        time_info.configure(state="disabled")
+
+    root.after(700, refresh_time)
+
+    def fix_time():
+        run_in_thread(
+            "Исправление прав на время…",
+            lambda: privileged(["--fix-timepolkit"]),
+            lambda result: (handle_result(result, "Права на время выданы", time_status),
+                            refresh_time()))
+
+    ttk.Button(time_frame, text="Исправить права на время",
+               command=fix_time).pack(anchor="w", pady=(6, 0))
 
     polkit_frame = ttk.LabelFrame(fix_body, text="Права polkit (сеть)", padding=8)
     polkit_frame.pack(fill="x", pady=(6, 0))
@@ -2171,8 +2215,45 @@ def gui_main():
         busy_label.configure(text="")
         busy_frame.pack_forget()
 
-    def run_in_thread(text, work, done, failed=None):
+    progress_window = {"window": None}
+
+    def open_progress(text):
+        existing = progress_window.get("window")
+        if existing is not None and existing.winfo_exists():
+            try:
+                existing.label.configure(text=text)
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        window = tk.Toplevel(root)
+        window.title("Выполняется")
+        window.transient(root)
+        window.resizable(False, False)
+        window.geometry("470x150")
+        label = ttk.Label(window, text=text, wraplength=430)
+        label.pack(padx=16, pady=(18, 8))
+        bar = ttk.Progressbar(window, mode="indeterminate", length=410)
+        bar.pack(pady=6)
+        ttk.Label(window, text="Пожалуйста, подождите — операция выполняется.",
+                  foreground="#555555").pack(pady=(0, 14))
+        bar.start(10)
+        window.label = label
+        window.bar = bar
+        progress_window["window"] = window
+
+    def close_progress():
+        window = progress_window.pop("window", None)
+        if window is not None:
+            try:
+                window.bar.stop()
+                window.destroy()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def run_in_thread(text, work, done, failed=None, dialog=True):
         busy_start(text)
+        if dialog:
+            open_progress(text)
 
         def runner():
             try:
@@ -2183,6 +2264,8 @@ def gui_main():
 
         def finish(result):
             busy_stop()
+            if dialog:
+                close_progress()
             if isinstance(result, Exception):
                 if failed is not None:
                     failed(result)
@@ -2410,6 +2493,40 @@ def install_polkit_rule(user):
     return path
 
 
+def timedate_status_text():
+    result = run(["pkcheck", "--action-id",
+                  "org.freedesktop.timedate1.set-time",
+                  "--process", str(os.getpid())])
+    if result.returncode == 0:
+        state = "разрешено (изменение времени без пароля)"
+    elif result.returncode == 1:
+        state = "запрещено — нажмите «Исправить права на время»"
+    elif result.returncode == 2:
+        state = "требуется пароль администратора"
+    else:
+        state = "не удалось проверить (код %d)" % result.returncode
+    return "Права на изменение времени: %s" % state
+
+
+def install_timedate_rule(user):
+    rules_dir = "/etc/polkit-1/rules.d"
+    os.makedirs(rules_dir, exist_ok=True)
+    path = os.path.join(rules_dir, "00-timedate-%s.rules" % user)
+    content = (
+        "// Изменение времени/часового пояса для пользователя %s\n"
+        "polkit.addRule(function(action, subject) {\n"
+        "    if (subject.user == \"%s\" &&\n"
+        "        action.id.indexOf(\"org.freedesktop.timedate1.\") === 0) {\n"
+        "        return polkit.Result.YES;\n"
+        "    }\n"
+        "});\n" % (user, user)
+    )
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(content)
+    os.chmod(path, 0o644)
+    return path
+
+
 def apt_repos_text():
     if not os.path.exists(APT_SOURCES):
         return "sources.list не найден"
@@ -2569,7 +2686,7 @@ def main():
                             "--apt-install", "--panasonic-install",
                             "--install-pantum", "--install-panasonic", "--install-xerox",
                             "--touchpad-persist", "--apt-online", "--fix-dpkg", "--fix-repos",
-                            "--fix-polkit",
+                            "--fix-polkit", "--fix-timepolkit",
                             "--wifi-connect",
                             "--env-proxy", "--env-proxy-off", "--cert-system",
                             "--nss-tools"):
