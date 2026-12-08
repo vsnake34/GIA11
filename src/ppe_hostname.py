@@ -2621,17 +2621,24 @@ def install_polkit_rule(user):
 
 
 def timedate_status_text():
-    result = run(["pkcheck", "--action-id",
-                  "org.freedesktop.timedate1.set-time",
-                  "--process", str(os.getpid())])
-    if result.returncode == 0:
+    def check(action):
+        return run(["pkcheck", "--action-id", action,
+                    "--process", str(os.getpid())]).returncode
+
+    codes = []
+    for action in ("org.freedesktop.timedate1.set-time",
+                   "org.kde.kcontrol.kcmclock.save"):
+        code = check(action)
+        if code != 127:
+            codes.append(code)
+    if not codes:
+        state = "не удалось проверить"
+    elif any(code == 0 for code in codes):
         state = "разрешено (изменение времени без пароля)"
-    elif result.returncode == 1:
-        state = "запрещено — нажмите «Исправить права на время»"
-    elif result.returncode == 2:
+    elif any(code == 2 for code in codes):
         state = "требуется пароль администратора"
     else:
-        state = "не удалось проверить (код %d)" % result.returncode
+        state = "запрещено — нажмите «Исправить права на время»"
     return "Права на изменение времени: %s" % state
 
 
@@ -2640,11 +2647,16 @@ def install_timedate_rule(user):
     os.makedirs(rules_dir, exist_ok=True)
     path = os.path.join(rules_dir, "00-timedate-%s.rules" % user)
     content = (
-        "// Изменение времени/часового пояса (создано утилитой настройки АРМ ППЭ)\n"
+        "// Изменение времени/даты (создано утилитой настройки АРМ ППЭ)\n"
         "polkit.addRule(function(action, subject) {\n"
-        "    if (action.id.indexOf(\"org.freedesktop.timedate1.\") === 0) {\n"
-        "        if (subject.user == \"%s\" || subject.isInGroup(\"astra-admin\") ||\n"
-        "            (subject.local && subject.active)) {\n"
+        "    var id = action.id;\n"
+        "    if (id.indexOf(\"timedate\") !== -1 ||\n"
+        "        id.indexOf(\"kcmclock\") !== -1 ||\n"
+        "        id.indexOf(\"clock\") !== -1) {\n"
+        "        if (subject.user == \"%s\" || subject.isInGroup(\"astra-admin\")) {\n"
+        "            return polkit.Result.YES;\n"
+        "        }\n"
+        "        if (subject.local && subject.active) {\n"
         "            return polkit.Result.YES;\n"
         "        }\n"
         "    }\n"
