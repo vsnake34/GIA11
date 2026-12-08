@@ -51,6 +51,8 @@ PANTUM_URL = ("https://www.prink.it/images/FILES/IT/driver/"
               "Pantum-M6200-M6500-M6550-M6600-MS6000-Series-LINUX-Driver-V1-4-0-tar.gz")
 PANAKVS_URL = ("http://bugs.rosalinux.ru/rosa/repo-archive/rosa13/rosa13/"
                "x86_64/non-free/libsane-panakvs-1.7.0-2-rosa13.x86_64.rpm")
+DEVCPP_URL = "https://easyastra.ru/store1.8/devcpp.deb"
+FOXIT_URL = "https://easyastra.ru/store1.8/foxitreader.deb"
 LIBJPEG_URL = ("http://archive.ubuntu.com/ubuntu/pool/main/libj/"
                "libjpeg-turbo/libjpeg-turbo8_2.1.2-0ubuntu1_amd64.deb")
 
@@ -699,6 +701,13 @@ def fetch_pantum_files():
     jpeg = os.path.join(tmpdir, "libjpeg8.deb")
     download_file(LIBJPEG_URL, jpeg)
     return [jpeg, sane[0], printer[0]]
+
+
+def fetch_package(url, filename):
+    tmpdir = tempfile.mkdtemp(prefix="pkg-")
+    path = os.path.join(tmpdir, filename)
+    download_file(url, path, timeout=600)
+    return path
 
 
 def fetch_panasonic_rpm():
@@ -1674,15 +1683,16 @@ def gui_main():
                                           kege_status), refresh_kege()))
 
     def install_devcpp():
-        path = filedialog.askopenfilename(
-            title="Выберите пакет Dev-C++ (.deb)",
-            filetypes=[("Пакет Debian", "*.deb")])
-        if path:
-            run_in_thread(
-                "Установка Dev-C++…",
-                lambda: privileged(["--apt-install", path]),
-                lambda result: (handle_result(result, "Dev-C++ установлен",
-                                              kege_status), refresh_kege()))
+        def work():
+            path = fetch_package(DEVCPP_URL, "devcpp.deb")
+            return privileged(["--apt-install", path])
+
+        run_in_thread(
+            "Скачивание и установка Dev-C++…", work,
+            lambda result: (handle_result(result, "Dev-C++ установлен",
+                                          kege_status), refresh_kege()),
+            failed=lambda error: messagebox.showerror(
+                APP_TITLE, "Не удалось установить Dev-C++:\n" + str(error)))
 
     def install_fpc():
         run_in_thread(
@@ -1706,7 +1716,7 @@ def gui_main():
     env_buttons2.pack(fill="x", pady=(6, 0))
     ttk.Button(env_buttons2, text="Установить Code::Blocks",
                command=install_codeblocks).pack(side="left")
-    ttk.Button(env_buttons2, text="Dev-C++ (из файла)…",
+    ttk.Button(env_buttons2, text="Установить Dev-C++",
                command=install_devcpp).pack(side="left", padx=6)
     ttk.Button(env_buttons2, text="Установить Free Pascal",
                command=install_fpc).pack(side="left")
@@ -1723,8 +1733,8 @@ def gui_main():
     ttk.Button(env_buttons3, text="Установить PyCharm",
                command=install_pycharm).pack(side="left")
     ttk.Label(env_frame,
-              text="Dev-C++ и Foxit Reader отсутствуют в репозиториях Astra — "
-                   "для них выберите установочный .deb.",
+              text="Dev-C++ и Foxit Reader скачиваются с easyastra.ru — "
+                   "в репозиториях Astra их нет.",
               wraplength=780, foreground="#8a6d00").pack(anchor="w", pady=(6, 0))
 
     text_frame = ttk.LabelFrame(kege_body, text="Текстовые редакторы", padding=8)
@@ -1903,15 +1913,16 @@ def gui_main():
                             refresh_kege()))
 
     def install_foxit():
-        path = filedialog.askopenfilename(
-            title="Выберите пакет Foxit Reader (.deb)",
-            filetypes=[("Пакет Debian", "*.deb")])
-        if path:
-            run_in_thread(
-                "Установка Foxit Reader…",
-                lambda: privileged(["--apt-install", path]),
-                lambda result: (handle_result(result, "Foxit Reader установлен",
-                                              kege_status), refresh_kege()))
+        def work():
+            path = fetch_package(FOXIT_URL, "foxitreader.deb")
+            return privileged(["--apt-install", path])
+
+        run_in_thread(
+            "Скачивание и установка Foxit Reader…", work,
+            lambda result: (handle_result(result, "Foxit Reader установлен",
+                                          kege_status), refresh_kege()),
+            failed=lambda error: messagebox.showerror(
+                APP_TITLE, "Не удалось установить Foxit Reader:\n" + str(error)))
 
     def install_pdfarranger():
         run_in_thread(
@@ -1931,7 +1942,7 @@ def gui_main():
     pdf_buttons.pack(fill="x", pady=(6, 0))
     ttk.Button(pdf_buttons, text="Установить Okular",
                command=install_okular).pack(side="left")
-    ttk.Button(pdf_buttons, text="Foxit Reader (из файла)…",
+    ttk.Button(pdf_buttons, text="Установить Foxit Reader",
                command=install_foxit).pack(side="left", padx=6)
 
     pdf_buttons2 = ttk.Frame(office_frame)
