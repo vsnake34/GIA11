@@ -2626,7 +2626,9 @@ def timedate_status_text():
                     "--process", str(os.getpid())]).returncode
 
     codes = []
-    for action in ("org.freedesktop.timedate1.set-time",
+    for action in ("ru.rusbitech.fly.date.set-time",
+                   "ru.astralinux.ase.asetimesynchrosettings.set",
+                   "org.freedesktop.timedate1.set-time",
                    "org.kde.kcontrol.kcmclock.save"):
         code = check(action)
         if code != 127:
@@ -2652,7 +2654,9 @@ def install_timedate_rule(user):
         "    var id = action.id;\n"
         "    if (id.indexOf(\"timedate\") !== -1 ||\n"
         "        id.indexOf(\"kcmclock\") !== -1 ||\n"
-        "        id.indexOf(\"clock\") !== -1) {\n"
+        "        id.indexOf(\"clock\") !== -1 ||\n"
+        "        id.indexOf(\"fly.date\") !== -1 ||\n"
+        "        id.indexOf(\"asetimesynchro\") !== -1) {\n"
         "        if (subject.user == \"%s\" || subject.isInGroup(\"astra-admin\")) {\n"
         "            return polkit.Result.YES;\n"
         "        }\n"
