@@ -14,6 +14,7 @@ Python-код. Приложение с вкладками:
 """
 
 import glob
+import importlib
 import ipaddress
 import os
 import re
@@ -24,6 +25,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import traceback
 import urllib.request
 
 try:
@@ -150,6 +152,24 @@ def run(cmd, **kwargs):
     return subprocess.run(cmd, capture_output=True, text=True, **kwargs)
 
 
+def _first_available(names):
+    """Первая найденная в PATH программа из списка (или None)."""
+    for name in names:
+        if shutil.which(name):
+            return name
+    return None
+
+
+def _spawn(cmd, timeout=None, env=None):
+    """Запуск внешней программы без исключений: диалог может не открыться."""
+    try:
+        return subprocess.run(cmd, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=timeout,
+                              env=env)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
 def current_hostname():
     result = run(["hostname"])
     return result.stdout.strip() if result.returncode == 0 else "(неизвестно)"
@@ -165,10 +185,26 @@ def self_path():
 
 
 def _askpass():
+    """Скрипт-помощник для sudo -A.
+
+    Возвращает None, если запрос пароля показать нечем (нет zenity/kdialog/yad):
+    вызывающий код в этом случае просто не пробует запуск через sudo.
+    """
+    tool = _first_available(("zenity", "kdialog", "yad"))
+    if tool is None:
+        return None
+    if tool == "kdialog":
+        body = ('#!/bin/sh\nexec kdialog --password '
+                '"АРМ ППЭ: пароль администратора"\n')
+    elif tool == "yad":
+        body = ('#!/bin/sh\nexec yad --entry --hide-text '
+                '--title="АРМ ППЭ" --text="Пароль администратора"\n')
+    else:
+        body = ('#!/bin/sh\nexec zenity --password '
+                '--title="АРМ ППЭ: пароль администратора"\n')
     fd, path = tempfile.mkstemp(prefix="ppe-askpass-", suffix=".sh")
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write('#!/bin/sh\nexec zenity --password '
-                     '--title="АРМ ППЭ: пароль администратора"\n')
+        handle.write(body)
     os.chmod(path, 0o700)
     return path
 
@@ -181,7 +217,7 @@ def helper_target():
 
 
 def privileged(extra_args):
-    """Выполнить helper от root: pkexec, иначе sudo + zenity."""
+    """Выполнить helper от root: pkexec, иначе sudo + диалог пароля."""
     args = list(extra_args)
     if args and args[0] == "--install":
         target = self_path()
@@ -201,6 +237,13 @@ def privileged(extra_args):
         pkexec_result = None
 
     askpass = _askpass()
+    if askpass is None:
+        # Ни pkexec, ни графического запроса пароля: честно сообщаем об ошибке,
+        # вместо падения с исключением.
+        if pkexec_result is not None:
+            return pkexec_result
+        return subprocess.CompletedProcess(
+            command, 127, "", "Не найден ни pkexec, ни sudo с диалогом пароля")
     try:
         env = dict(os.environ, SUDO_ASKPASS=askpass)
         return subprocess.run(["sudo", "-A"] + command,
@@ -2610,6 +2653,239 @@ def gui_main():
     root.mainloop()
 
 
+# --------------------------------------------------- запуск графики и ошибки
+
+# Диалоги, которыми можно и спросить, и показать сообщение (UTF-8, GTK/Qt).
+ASK_TOOLS = ("zenity", "yad", "kdialog")
+# Терминалы — если диалогов нет: текст там читается нормально (в отличие от xmessage,
+# который не умеет UTF-8 и показывает кириллицу кракозябрами).
+TERMINALS = ("x-terminal-emulator", "xterm", "gnome-terminal",
+             "xfce4-terminal", "mate-terminal", "konsole")
+# Последний шанс, когда нет ни диалогов, ни терминала.
+LAST_RESORT = ("xmessage",)
+
+GUI_PACKAGES = ("python3-tk", "zenity")
+
+DEPS_HINT = """Графический интерфейс запустить не удалось.
+
+Не установлены пакеты:
+  • python3-tk — основной интерфейс (модуль tkinter);
+  • zenity     — резервный интерфейс и диалог пароля.
+
+Установка в терминале:
+    sudo apt update && sudo apt install -y python3-tk zenity
+
+Причина: {reason}"""
+
+# Команда в терминале: показать текст, предложить установку и закрыться по Enter.
+TERMINAL_SCRIPT = (
+    'cat "$1"; '
+    'printf "\\nУстановить python3-tk и zenity сейчас? [y/N] "; '
+    'read answer; '
+    'case "$answer" in '
+    'y|Y|yes|Yes|да|Да|д|Д) '
+    'pkexec apt-get install -y python3-tk zenity ;; '
+    'esac; '
+    'printf "\\nКогда пакеты установятся, запустите утилиту снова.\\n"; '
+    'printf "Нажмите Enter, чтобы закрыть окно..."; read _'
+)
+
+
+def tk_problem():
+    """Текст ошибки импорта tkinter или None, если модуль доступен."""
+    try:
+        import tkinter  # noqa: F401
+    except Exception as error:  # noqa: BLE001
+        return "%s: %s" % (type(error).__name__, error)
+    return None
+
+
+def tk_available():
+    return tk_problem() is None
+
+
+def gui_backend():
+    """Какой интерфейс запустится: 'tkinter', 'zenity' или None."""
+    if tk_available():
+        return "tkinter"
+    if shutil.which("zenity"):
+        return "zenity"
+    return None
+
+
+def _utf8_env():
+    """Окружение с UTF-8 локалью: иначе диалоги показывают кириллицу кракозябрами."""
+    env = dict(os.environ)
+    for name in ("LC_ALL", "LC_CTYPE", "LANG"):
+        value = env.get(name) or ""
+        if "utf" in value.lower():
+            return env
+    env["LC_ALL"] = "C.UTF-8"
+    return env
+
+
+def _write_error_log(text):
+    """Сохранить ошибку в файл: при запуске двойным кликом stderr никто не видит."""
+    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    for directory in (os.path.join(base, "ppe-hostname"), tempfile.gettempdir()):
+        try:
+            os.makedirs(directory, exist_ok=True)
+            path = os.path.join(directory, "startup-error.log")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(time.strftime("%Y-%m-%d %H:%M:%S\n") + text + "\n")
+            return path
+        except OSError:
+            continue
+    return None
+
+
+def _notify_in_terminal(text):
+    """Показать текст в терминале (читаемый UTF-8) и предложить установку."""
+    try:
+        fd, path = tempfile.mkstemp(prefix="ppe-error-", suffix=".txt")
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+    except OSError:
+        return False
+    for terminal in TERMINALS:
+        if not shutil.which(terminal):
+            continue
+        if os.path.basename(terminal).startswith("gnome-terminal"):
+            command = [terminal, "--", "sh", "-c", TERMINAL_SCRIPT, "sh", path]
+        else:
+            command = [terminal, "-e", "sh", "-c", TERMINAL_SCRIPT, "sh", path]
+        try:
+            process = subprocess.Popen(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, start_new_session=True,
+                env=_utf8_env())
+        except OSError:
+            continue
+        # Если терминал сразу завершился с ошибкой (нет -e, нет D-Bus и т.п.),
+        # пробуем следующий: иначе пользователь не увидит ничего.
+        try:
+            process.wait(timeout=1.5)
+        except subprocess.TimeoutExpired:
+            return True
+        if process.returncode == 0:
+            return True
+    return False
+
+
+def notify_message(text, title=APP_TITLE, error=True):
+    """Показать сообщение без tkinter: zenity/yad/kdialog → терминал → xmessage."""
+    text = text.strip()
+    for tool in ASK_TOOLS:
+        if not shutil.which(tool):
+            continue
+        if tool == "kdialog":
+            command = ["kdialog", "--title", title, "--error", text]
+        elif tool == "yad":
+            command = ["yad", "--title=" + title,
+                       "--image=dialog-error" if error else "--image=dialog-information",
+                       "--text=" + text, "--button=OK:0", "--width=560"]
+        else:
+            command = [tool, "--error" if error else "--info",
+                       "--title=" + title, "--text=" + text]
+        result = _spawn(command, timeout=900, env=_utf8_env())
+        if result is not None and result.returncode == 0:
+            return True
+    if _notify_in_terminal(text):
+        return True
+    for tool in LAST_RESORT:
+        if shutil.which(tool):
+            result = _spawn([tool, "-center", "-title", title, text],
+                            timeout=900, env=_utf8_env())
+            if result is not None and result.returncode == 0:
+                return True
+    return False
+
+
+def ask_confirm(text, title=APP_TITLE, ok_label="Установить", cancel_label="Позже"):
+    """Вопрос «да/нет» нормальным диалогом. Без диалогов возвращает False."""
+    if shutil.which("zenity"):
+        result = _spawn(["zenity", "--question", "--title=" + title,
+                         "--text=" + text, "--ok-label=" + ok_label,
+                         "--cancel-label=" + cancel_label],
+                        timeout=900, env=_utf8_env())
+        return result is not None and result.returncode == 0
+    if shutil.which("kdialog"):
+        result = _spawn(["kdialog", "--title", title, "--yes-label", ok_label,
+                         "--no-label", cancel_label, "--yesno", text],
+                        timeout=900, env=_utf8_env())
+        return result is not None and result.returncode == 0
+    if shutil.which("yad"):
+        result = _spawn(["yad", "--title=" + title, "--text=" + text,
+                         "--image=dialog-question",
+                         "--button=" + ok_label + ":0",
+                         "--button=" + cancel_label + ":1"],
+                        timeout=900, env=_utf8_env())
+        return result is not None and result.returncode == 0
+    return False
+
+
+def _refresh_tk():
+    """Перепроверить tkinter после установки пакета python3-tk."""
+    importlib.invalidate_caches()
+    return tk_available()
+
+
+def startup_failure(reason):
+    """Нет ни tkinter, ни zenity: объяснить причину и предложить установку."""
+    text = DEPS_HINT.format(reason=reason)
+    log_path = _write_error_log(text)
+    suffix = ("\n\nПодробности сохранены:\n" + log_path) if log_path else ""
+
+    if _first_available(ASK_TOOLS) is not None and ask_confirm(
+            "Не найдены python3-tk и zenity —\n"
+            "запускать графический интерфейс нечем.\n\n"
+            "Установить пакеты сейчас?\n"
+            "(потребуется пароль администратора)"):
+        result = privileged(["--apt-online", "|".join(GUI_PACKAGES)])
+        if result.returncode == 0 and _refresh_tk():
+            gui_main()
+            return 0
+        detail = (result.stdout or result.stderr or "").strip()
+        notify_message("Установить пакеты не удалось.\n\n" + text +
+                       ("\n\nОтвет apt:\n" + detail[-700:] if detail else ""))
+        print(text, file=sys.stderr)
+        return 2
+
+    notify_message(text + suffix)
+    print(text, file=sys.stderr)
+    return 2
+
+
+def _report_crash():
+    """Показать непредвиденную ошибку, а не молча упасть при запуске двойным кликом."""
+    text = "Утилита остановлена из-за ошибки:\n\n" + traceback.format_exc()
+    log_path = _write_error_log(text)
+    suffix = ("\n\nПодробности сохранены:\n" + log_path) if log_path else ""
+    notify_message("Работа прервана из-за ошибки.\n\n" + text[-1200:] + suffix)
+    print(text, file=sys.stderr)
+
+
+def check_deps():
+    """Отчёт о зависимостях: ./ppe-hostname --check-deps."""
+    runtime = os.environ.get("PPE_RUNTIME")
+    lines = ["Файл: " + self_path(),
+             "python3: " + sys.version.split()[0],
+             "вшитый Tk/Tcl: " + ("да (" + runtime + ")" if runtime
+                                  else "нет — используется системный"),
+             "tkinter: " + ("есть" if tk_available()
+                            else "НЕТ — нужен пакет python3-tk")]
+    for tool in ASK_TOOLS + TERMINALS[:1] + LAST_RESORT:
+        lines.append("%s: %s" % (tool, "есть" if shutil.which(tool) else "нет"))
+    for tool in ("pkexec", "sudo"):
+        lines.append("%s: %s" % (tool, "есть" if shutil.which(tool) else "нет"))
+    print("\n".join(lines))
+    backend = gui_backend()
+    if backend is None:
+        print("RESULT: интерфейс не запустится, установите python3-tk и zenity")
+        return 1
+    print("RESULT: интерфейс запустится (%s)" % backend)
+    return 0
+
 # --------------------------------------------------------------- zenity GUI
 
 def zenity_main():
@@ -3083,6 +3359,11 @@ def scanners_text():
 
 
 def self_test():
+    """Проверка, что графические зависимости на месте (для развёртывания парка)."""
+    problem = tk_problem()
+    if problem is not None:
+        print("SELFTEST_FAIL\t" + problem)
+        return 2
     import tkinter as tk
     root = tk.Tk()
     root.title(APP_TITLE)
@@ -3090,6 +3371,7 @@ def self_test():
     root.update()
     root.destroy()
     print("SELFTEST_OK")
+    return 0
 
 
 def main():
@@ -3115,17 +3397,26 @@ def main():
         print(proxy_host_for_region(argv[1]))
         return 0
     if argv and argv[0] == "--self-test":
-        self_test()
-        return 0
+        return self_test()
+    if argv and argv[0] == "--check-deps":
+        return check_deps()
     if argv and argv[0] == "--zenity":
         return zenity_main()
-    try:
-        import tkinter  # noqa: F401
-    except Exception:  # noqa: BLE001
+
+    problem = tk_problem()
+    if problem is None:
+        gui_main()
+        return 0
+    # tkinter нет — пробуем резервный интерфейс, а если и его нет, объясняем
+    # причину и предлагаем доустановить пакеты (раньше здесь был голый traceback).
+    if shutil.which("zenity"):
         return zenity_main()
-    gui_main()
-    return 0
+    return startup_failure(problem)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception:  # noqa: BLE001
+        _report_crash()
+        sys.exit(1)

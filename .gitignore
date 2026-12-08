@@ -17,3 +17,6 @@ __pycache__/
 # Опубликованный бинарник
 !dist/
 !dist/ppe-hostname
+
+# Рантайм Tk/Tcl (собирается tools/make-tk-bundle.sh, бинарники не публикуются)
+tk-bundle/
