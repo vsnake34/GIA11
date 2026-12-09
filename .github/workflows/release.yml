@@ -91,6 +91,31 @@ jobs:
             exit 1
           fi
 
+      - name: "Smoke: локальное зеркало подменяет источник"
+        run: |
+          set -e
+          mkdir -p /tmp/mirror/ppe/files /tmp/pkg/DEBIAN
+          printf 'Package: ppe-probe\nVersion: 1.0\nArchitecture: all\nMaintainer: t <t@t>\nDescription: probe\n' > /tmp/pkg/DEBIAN/control
+          dpkg-deb --build /tmp/pkg /tmp/mirror/ppe/files/codeblocks.deb >/dev/null
+          printf 'aaaa  codeblocks.deb\n' > /tmp/mirror/ppe/files/manifest.txt
+          (cd /tmp/mirror && python3 -m http.server 8099 >/dev/null 2>&1 &)
+          sleep 2
+          export PPE_MIRROR=http://127.0.0.1:8099/ppe
+          ./ppe-hostname --check-mirror | tee /tmp/mirror.txt
+          grep -q "проверка зеркала: OK" /tmp/mirror.txt
+          python3 - <<'PY'
+          import os
+          import sys
+          sys.path.insert(0, "src")
+          import ppe_hostname as p
+          source = p.download_artifact("https://easyastra.ru/store1.8/codeblocks.deb",
+                                       "/tmp/check.deb", 30, "codeblocks.deb")
+          assert source == "локальный сервер", source
+          size = os.path.getsize("/tmp/mirror/ppe/files/codeblocks.deb")
+          assert os.path.getsize("/tmp/check.deb") == size
+          print("зеркало выбрано верно:", source, size)
+          PY
+
       - name: "Smoke: установка .deb и запуск из /usr/local/bin"
         run: |
           dpkg -i build/ppe-hostname_*_amd64.deb

@@ -142,6 +142,66 @@ drivers/ipp-usb.deb           # ipp-usb (Xerox B205 по USB)
 KolourPaint, 7-Zip, Ark, Nautilus, Caja, MC, LibreOffice, Okular,
 PDF Arranger, qpdf) ставится обычным `apt-get install` из репозиториев Astra.
 
+## Локальный сервер (зеркало)
+
+Для ППЭ без интернета утилита умеет брать всё из локальной сети.
+
+### Что на сервере
+
+На сервере (Astra/Debian, root, есть интернет):
+
+```bash
+sudo tools/make-mirror.sh
+```
+
+Скрипт ставит nginx и apt-mirror, качает **полное зеркало репозиториев
+Astra 1.8** (main + extended), складывает файлы магазина и драйверы в
+`/srv/ppe/files` под теми именами, которые запрашивает утилита, пишет манифест
+`/srv/ppe/files/manifest.txt` и поднимает сайт. Подпись репозитория отключена
+(`[trusted=yes]`) — это рассчитано на закрытую сеть ППЭ.
+
+Объём: репозитории Astra — десятки ГБ, файлы магазина/драйверов — ~1 ГБ.
+
+Чтобы утилита нашла сервер сама, достаточно, чтобы имя **`ppe-mirror`**
+резолвилось в адрес сервера (DNS или `/etc/hosts` на АРМ). Настраивать клиенты
+не нужно.
+
+### Как это работает на АРМ
+
+- файлы (Code::Blocks, PyCharm, R7-Office, Dev-C++, Foxit, драйверы, Рутокен)
+  качаются с `http://ppe-mirror/ppe/files/…`, а если сервер не отвечает —
+  из интернета;
+- `./ppe-hostname --check-mirror` — что найдено, отвечает ли сервер, какие
+  строки apt будут прописаны;
+- «Фикс» → «Локальный сервер» → **«apt → локальное зеркало»** переключает apt
+  на локальный репозиторий, **«apt → интернет»** возвращает обратно.
+
+### Конфиг (не обязателен)
+
+`/etc/ppe-hostname.conf`:
+
+```ini
+[downloads]
+sources = local,internet        ; сначала локальный сервер, потом интернет
+local_base = http://10.0.5.10/ppe
+; sources = local              ; только локально (полный офлайн)
+; sources = internet           ; только интернет
+; local_timeout = 6
+; mirror_hosts = ppe-mirror,ppe-mirror.local
+
+[apt]
+repo = deb [trusted=yes] http://10.0.5.10/ppe/astra/stable/1.8_x86-64/repository-main 1.8_x86-64 main contrib non-free non-free-firmware
+       deb [trusted=yes] http://10.0.5.10/ppe/astra/stable/1.8_x86-64/repository-extended 1.8_x86-64 main contrib non-free non-free-firmware
+```
+
+Переменные окружения для отладки: `PPE_MIRROR`, `PPE_INTERNET`, `PPE_SOURCES`.
+
+### Обновление зеркала
+
+- файлы: повторно запустить `tools/make-mirror.sh` — уже скачанное
+  пропускается, манифест пересчитывается;
+- репозитории: `apt-mirror /etc/apt/mirror.list` по cron (например, ночью).
+
 ## Установка (рекомендуется)
 
 1. Скачайте из **Releases** файл `ppe-hostname_<версия>_amd64.deb`.

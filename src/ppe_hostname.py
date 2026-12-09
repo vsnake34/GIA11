@@ -13,12 +13,14 @@ Python-код. Приложение с вкладками:
 терминал не требуется.
 """
 
+import configparser
 import glob
 import importlib
 import ipaddress
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -26,6 +28,7 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.parse
 import urllib.request
 
 try:
@@ -54,6 +57,16 @@ NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 # минутами: стандартных 120 секунд не хватало, и установка обрывалась
 # «по таймауту», хотя пакет уже качался.
 APT_TIMEOUT = 1800
+
+# ------------------------------------------------------------ локальное зеркало
+# Если в сети резолвится ppe-mirror (или адрес задан в /etc/ppe-hostname.conf),
+# файлы качаются с локального сервера; иначе — из интернета.
+CONFIG_PATH = "/etc/ppe-hostname.conf"
+LOCAL_APT_PATH = "/etc/apt/sources.list.d/ppe-local.list"
+DEFAULT_MIRROR_HOSTS = ("ppe-mirror", "ppe-mirror.local")
+MIRROR_FILES_SUBDIR = "/files"
+DEFAULT_INTERNET_BASE = "https://easyastra.ru"
+MIRROR_PROBE_FILE = "manifest.txt"
 CERT_URL = "https://espd.wifi.rt.ru/docs/ca-root.crt"
 PANTUM_URL = ("https://www.prink.it/images/FILES/IT/driver/"
               "Pantum-M6200-M6500-M6550-M6600-MS6000-Series-LINUX-Driver-V1-4-0-tar.gz")
@@ -177,6 +190,197 @@ def _spawn(cmd, timeout=None, env=None):
                               env=env)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
+
+
+
+# ------------------------------------------------------------ локальное зеркало
+
+def load_settings():
+    """Настройки зеркала: /etc/ppe-hostname.conf, ~/.config/… и переменные окружения."""
+    values = {
+        "sources": "auto",
+        "local_base": "",
+        "internet_base": DEFAULT_INTERNET_BASE,
+        "local_timeout": "6",
+        "mirror_hosts": ",".join(DEFAULT_MIRROR_HOSTS),
+        "apt_repo": "",
+    }
+    parser = configparser.ConfigParser()
+    try:
+        parser.read([os.path.expanduser("~/.config/ppe-hostname.conf"), CONFIG_PATH])
+    except (OSError, configparser.Error):
+        parser = None
+    if parser is not None:
+        pairs = (("downloads", "sources", "sources"),
+                 ("downloads", "local_base", "local_base"),
+                 ("downloads", "internet_base", "internet_base"),
+                 ("downloads", "local_timeout", "local_timeout"),
+                 ("downloads", "mirror_hosts", "mirror_hosts"),
+                 ("apt", "repo", "apt_repo"))
+        for section, option, key in pairs:
+            try:
+                if parser.has_option(section, option):
+                    values[key] = parser.get(section, option).strip()
+            except configparser.Error:
+                continue
+    env = os.environ
+    if env.get("PPE_MIRROR"):
+        values["local_base"] = env["PPE_MIRROR"]
+        if values["sources"] == "auto":
+            values["sources"] = "local,internet"
+    if env.get("PPE_INTERNET"):
+        values["internet_base"] = env["PPE_INTERNET"]
+    if env.get("PPE_SOURCES"):
+        values["sources"] = env["PPE_SOURCES"]
+    return values
+
+
+def source_order(value):
+    """Порядок источников: ['local', 'internet'] по умолчанию."""
+    value = (value or "auto").strip().lower()
+    if value in ("", "auto"):
+        return ["local", "internet"]
+    items = [item.strip() for item in value.replace(";", ",").split(",") if item.strip()]
+    order = [item for item in items if item in ("local", "internet")]
+    return order or ["local", "internet"]
+
+
+def discover_mirror(hosts=None):
+    """Имя локального сервера, которое резолвится в сети (ppe-mirror)."""
+    if hosts is None:
+        hosts = load_settings()["mirror_hosts"]
+    for name in [item.strip() for item in str(hosts).split(",") if item.strip()]:
+        try:
+            socket.getaddrinfo(name, None, proto=socket.IPPROTO_TCP)
+        except OSError:
+            continue
+        return name
+    return None
+
+
+def local_mirror_bases(settings=None):
+    """Базовые адреса локального зеркала (файлы лежат в <base>/files)."""
+    settings = settings or load_settings()
+    bases = [item.strip().rstrip("/")
+             for item in settings["local_base"].split(",") if item.strip()]
+    if bases:
+        return bases
+    host = discover_mirror(settings["mirror_hosts"])
+    if host:
+        return ["http://%s/ppe" % host]
+    return []
+
+
+def local_apt_lines(settings=None):
+    """Строки deb для локального репозитория Astra (полное зеркало)."""
+    settings = settings or load_settings()
+    lines = [line.strip() for line in settings["apt_repo"].splitlines()
+             if line.strip().startswith("deb ")]
+    if lines:
+        return lines
+    bases = local_mirror_bases(settings)
+    if not bases:
+        return []
+    base = bases[0] + "/astra"
+    return [
+        "deb [trusted=yes] %s/stable/1.8_x86-64/repository-main "
+        "1.8_x86-64 main contrib non-free non-free-firmware" % base,
+        "deb [trusted=yes] %s/stable/1.8_x86-64/repository-extended "
+        "1.8_x86-64 main contrib non-free non-free-firmware" % base,
+    ]
+
+
+def download_artifact(url, destination, timeout=900, filename=None):
+    """Скачать файл: сначала с локального зеркала, при неудаче — по исходному адресу."""
+    name = (filename or os.path.basename(urllib.parse.urlparse(url).path)
+            or "artifact")
+    settings = load_settings()
+    order = source_order(settings["sources"])
+    try:
+        local_timeout = max(5.0, float(settings["local_timeout"]))
+    except (TypeError, ValueError):
+        local_timeout = 6.0
+
+    attempts = []
+    if "local" in order:
+        for base in local_mirror_bases(settings):
+            attempts.append((base + MIRROR_FILES_SUBDIR + "/"
+                             + urllib.parse.quote(name),
+                             "локальный сервер", local_timeout))
+    if "internet" in order or not attempts:
+        attempts.append((url, "интернет", timeout))
+    if not attempts:
+        raise RuntimeError("загрузка отключена настройкой sources = %s"
+                           % settings["sources"])
+
+    errors = []
+    for candidate, label, limit in attempts:
+        try:
+            download_file(candidate, destination, timeout=limit)
+            return label
+        except Exception as error:  # noqa: BLE001
+            errors.append("%s (%s): %s" % (candidate, label, error))
+            try:
+                if os.path.exists(destination):
+                    os.unlink(destination)
+            except OSError:
+                pass
+    raise RuntimeError("не удалось скачать «%s»:\n%s"
+                       % (name, "\n".join(errors[-3:])))
+
+
+def mirror_status(probe=False):
+    """Что известно про зеркало: для вкладки «Фикс» и --check-mirror."""
+    settings = load_settings()
+    bases = local_mirror_bases(settings)
+    host = discover_mirror(settings["mirror_hosts"])
+    apt = local_apt_lines(settings)
+    lines = [
+        "настройки: " + CONFIG_PATH,
+        "порядок источников: " + ", ".join(source_order(settings["sources"])),
+        "локальный сервер: " + (", ".join(bases) if bases else "не найден"),
+        "имя в сети: " + (host or "не резолвится (%s)" % settings["mirror_hosts"]),
+        "интернет: " + settings["internet_base"],
+        "apt-репозиторий: " + (apt[0] if apt else "не настроен"),
+    ]
+    if probe:
+        if not bases:
+            lines.append("проверка зеркала: нечего проверять")
+        else:
+            url = bases[0] + MIRROR_FILES_SUBDIR + "/" + MIRROR_PROBE_FILE
+            try:
+                with urllib.request.urlopen(url, timeout=8) as response:
+                    data = response.read(65536).decode("utf-8", "replace")
+                count = len([line for line in data.splitlines() if line.strip()])
+                lines.append("проверка зеркала: OK, файлов в манифесте: %d" % count)
+            except Exception as error:  # noqa: BLE001
+                lines.append("проверка зеркала: ошибка (%s)" % error)
+    return "\n".join(lines)
+
+
+def write_local_apt_repo():
+    """Переключить apt на локальный репозиторий (полное зеркало Astra)."""
+    lines = local_apt_lines()
+    if not lines:
+        raise RuntimeError("локальное зеркало не найдено: добавьте имя ppe-mirror "
+                           "в DNS или укажите [apt] repo= в " + CONFIG_PATH)
+    os.makedirs(os.path.dirname(LOCAL_APT_PATH), exist_ok=True)
+    with open(LOCAL_APT_PATH, "w", encoding="utf-8") as handle:
+        handle.write("# Создано АРМ ППЭ: локальное зеркало Astra\n")
+        handle.write("\n".join(lines) + "\n")
+    os.chmod(LOCAL_APT_PATH, 0o644)
+    run(["apt-get", "update", "-y"],
+        env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"), timeout=APT_TIMEOUT)
+    return LOCAL_APT_PATH
+
+
+def remove_local_apt_repo():
+    """Вернуть apt к репозиториям из интернета."""
+    if os.path.exists(LOCAL_APT_PATH):
+        os.unlink(LOCAL_APT_PATH)
+    run(["apt-get", "update", "-y"],
+        env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"), timeout=APT_TIMEOUT)
+    return LOCAL_APT_PATH
 
 
 def current_hostname():
@@ -738,7 +942,7 @@ def fetch_pantum_files():
     import tarfile
     tmpdir = tempfile.mkdtemp(prefix="pantum-")
     archive = os.path.join(tmpdir, "pantum-driver.tar.gz")
-    download_file(PANTUM_URL, archive, timeout=900)
+    download_artifact(PANTUM_URL, archive, 900, "pantum-driver.tar.gz")
     with tarfile.open(archive, "r:gz") as handle:
         try:
             handle.extractall(tmpdir, filter="data")
@@ -754,7 +958,7 @@ def fetch_pantum_files():
     if not sane or not printer:
         raise RuntimeError("в архиве Pantum не найдены .deb-пакеты")
     jpeg = os.path.join(tmpdir, "libjpeg8.deb")
-    download_file(LIBJPEG_URL, jpeg)
+    download_artifact(LIBJPEG_URL, jpeg, 900, "libjpeg8.deb")
     return [jpeg, sane[0], printer[0]]
 
 
@@ -771,7 +975,7 @@ def fetch_package(url, filename, timeout=1800):
         tmpdir = tempfile.mkdtemp(prefix="ppe-pkg-")
     path = os.path.join(tmpdir, filename)
     try:
-        download_file(url, path, timeout=timeout)
+        download_artifact(url, path, timeout=timeout, filename=filename)
     except Exception:  # noqa: BLE001
         shutil.rmtree(tmpdir, ignore_errors=True)
         raise
@@ -781,7 +985,7 @@ def fetch_package(url, filename, timeout=1800):
 def fetch_panasonic_rpm():
     tmpdir = tempfile.mkdtemp(prefix="panakvs-")
     path = os.path.join(tmpdir, "libsane-panakvs.rpm")
-    download_file(PANAKVS_URL, path)
+    download_artifact(PANAKVS_URL, path, 900, "libsane-panakvs.rpm")
     return path
 
 
@@ -1116,6 +1320,12 @@ def helper_main(argv):
                 user = "k1"
             path = install_polkit_rule(user)
             print("OK\t" + path)
+            return 0
+        if action == "--set-local-apt":
+            print("OK\t" + write_local_apt_repo())
+            return 0
+        if action == "--unset-local-apt":
+            print("OK\t" + remove_local_apt_repo())
             return 0
         if action == "--fix-repos":
             restore_apt_repos()
@@ -2258,6 +2468,60 @@ def gui_main():
     ttk.Button(repos_frame, text="Исправить репозитории (включить сетевые)",
                command=fix_repos).pack(anchor="w", pady=(6, 0))
 
+    mirror_frame = ttk.LabelFrame(fix_body, text="Локальный сервер (зеркало)", padding=8)
+    mirror_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(mirror_frame,
+              text="Если в сети есть сервер ppe-mirror, программы и пакеты apt "
+                   "качаются с него, а не из интернета. Настройки — в "
+                   "/etc/ppe-hostname.conf.",
+              wraplength=780, foreground="#444444").pack(anchor="w")
+    mirror_info = tk.Text(mirror_frame, height=6, wrap="word",
+                          font=("Monospace", 9), state="disabled",
+                          background="#f7f7f7")
+    mirror_info.pack(fill="x", pady=(6, 0))
+    mirror_note = status_label(mirror_frame)
+    mirror_note.pack(anchor="w", pady=(4, 0))
+
+    def refresh_mirror(probe=False):
+        mirror_info.configure(state="normal")
+        mirror_info.delete("1.0", "end")
+        mirror_info.insert("end", mirror_status(probe=probe))
+        mirror_info.configure(state="disabled")
+
+    root.after(900, lambda: refresh_mirror(probe=True))
+
+    def check_mirror():
+        run_in_thread(
+            "Проверка локального сервера…",
+            lambda: mirror_status(probe=True),
+            lambda text: (refresh_mirror(), mirror_note.configure(
+                text="Проверка выполнена", foreground="#1b6b1b")))
+
+    def use_local_apt():
+        run_in_thread(
+            "Переключение apt на локальный репозиторий…",
+            lambda: privileged(["--set-local-apt"]),
+            lambda result: (handle_result(result, "apt переключён на локальное "
+                                                  "зеркало", mirror_note),
+                            refresh_mirror()))
+
+    def use_internet_apt():
+        run_in_thread(
+            "Возврат apt к интернет-репозиториям…",
+            lambda: privileged(["--unset-local-apt"]),
+            lambda result: (handle_result(result, "apt вернулся к интернет-"
+                                                  "репозиториям", mirror_note),
+                            refresh_mirror()))
+
+    mirror_buttons = ttk.Frame(mirror_frame)
+    mirror_buttons.pack(fill="x", pady=(6, 0))
+    ttk.Button(mirror_buttons, text="Проверить",
+               command=check_mirror).pack(side="left")
+    ttk.Button(mirror_buttons, text="apt → локальное зеркало",
+               command=use_local_apt).pack(side="left", padx=6)
+    ttk.Button(mirror_buttons, text="apt → интернет",
+               command=use_internet_apt).pack(side="left")
+
     packages_frame = ttk.LabelFrame(fix_body, text="Доступность пакетов", padding=8)
     packages_frame.pack(fill="x", pady=(6, 0))
     ttk.Label(packages_frame,
@@ -3183,7 +3447,7 @@ def token_status_text():
 def install_rutoken_library():
     tmpdir = tempfile.mkdtemp(prefix="rutoken-")
     path = os.path.join(tmpdir, "librtpkcs11ecp.so")
-    download_file(RUTOKEN_URL, path, timeout=300)
+    download_artifact(RUTOKEN_URL, path, 300, "librtpkcs11ecp.so")
     for target in ("/usr/lib/librtpkcs11ecp.so",
                    "/usr/lib/x86_64-linux-gnu/librtpkcs11ecp.so"):
         os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -3451,6 +3715,7 @@ def main():
                             "--install-pantum", "--install-panasonic", "--install-xerox",
                             "--touchpad-persist", "--apt-online", "--fix-dpkg", "--fix-repos",
                             "--fix-polkit", "--fix-timepolkit", "--fix-token", "--install-rutoken", "--install-archive", "--install-csp-archive",
+                            "--set-local-apt", "--unset-local-apt",
                             "--wifi-connect",
                             "--env-proxy", "--env-proxy-off", "--cert-system",
                             "--nss-tools"):
@@ -3468,6 +3733,9 @@ def main():
         return self_test()
     if argv and argv[0] == "--check-deps":
         return check_deps()
+    if argv and argv[0] == "--check-mirror":
+        print(mirror_status(probe=True))
+        return 0
     if argv and argv[0] == "--zenity":
         return zenity_main()
 
