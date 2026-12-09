@@ -148,11 +148,21 @@ PDF Arranger, qpdf) ставится обычным `apt-get install` из ре�
 
 ### Что на сервере
 
-На сервере (Astra/Debian, root, есть интернет):
+Скрипт лежит **в репозитории**, в установленной утилите и в `.deb` его нет.
+Нужен сервер (Astra/Debian, root, есть интернет) и ~60 ГБ диска.
 
 ```bash
-sudo tools/make-mirror.sh
+# если репозитория нет — достаточно одного файла
+curl -O https://raw.githubusercontent.com/vsnake34/GIA11/main/tools/make-mirror.sh
+chmod +x make-mirror.sh
+sudo ./make-mirror.sh
+
+# если репозиторий склонирован
+cd ~/GIA11 && git pull && chmod +x tools/make-mirror.sh && sudo ./tools/make-mirror.sh
 ```
+
+Если `sudo` пишет `command not found` — либо вы не в каталоге репозитория, либо
+у файла нет бита выполнения: `chmod +x`, либо запустите `sudo sh make-mirror.sh`.
 
 Скрипт ставит nginx и apt-mirror, качает **полное зеркало репозиториев
 Astra 1.8** (main + extended), складывает файлы магазина и драйверы в
