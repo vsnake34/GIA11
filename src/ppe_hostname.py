@@ -336,6 +336,7 @@ def mirror_status(probe=False):
     bases = local_mirror_bases(settings)
     host = discover_mirror(settings["mirror_hosts"])
     apt = local_apt_lines(settings)
+    active = os.path.exists(LOCAL_APT_PATH)
     lines = [
         "настройки: " + CONFIG_PATH,
         "порядок источников: " + ", ".join(source_order(settings["sources"])),
@@ -343,6 +344,8 @@ def mirror_status(probe=False):
         "имя в сети: " + (host or "не резолвится (%s)" % settings["mirror_hosts"]),
         "интернет: " + settings["internet_base"],
         "apt-репозиторий: " + (apt[0] if apt else "не настроен"),
+        "apt сейчас: " + ("локальное зеркало (%s)" % LOCAL_APT_PATH if active
+                          else "интернет-репозитории (локальный файл не создан)"),
     ]
     if probe:
         if not bases:
@@ -407,6 +410,17 @@ def mirror_status(probe=False):
             lines.append("репозиторий %s: %s%s"
                          % (label, "OK" if ok else "НЕ ОТВЕЧАЕТ", hint))
     return "\n".join(lines)
+
+
+def apt_update_tail(limit=1500):
+    """apt-get update и его вывод — чтобы видеть, что мешает зеркалу."""
+    result = run(["apt-get", "update", "-y"],
+                 env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"),
+                 timeout=APT_TIMEOUT)
+    text = ((result.stdout or "") + (result.stderr or "")).strip()
+    if result.returncode != 0:
+        raise RuntimeError("apt-get update завершился ошибкой:\n" + text[-limit:])
+    return text[-limit:] or "списки обновлены"
 
 
 def write_local_apt_repo():
@@ -1377,6 +1391,9 @@ def helper_main(argv):
                 user = "k1"
             path = install_polkit_rule(user)
             print("OK\t" + path)
+            return 0
+        if action == "--apt-update":
+            print("OK\t" + apt_update_tail())
             return 0
         if action == "--set-local-apt":
             print("OK\t" + write_local_apt_repo())
@@ -2570,10 +2587,37 @@ def gui_main():
                                                   "репозиториям", mirror_note),
                             refresh_mirror()))
 
+    def update_apt_lists():
+        def work():
+            result = privileged(["--apt-update"])
+            return (result.returncode,
+                    (result.stdout or result.stderr or "").strip())
+
+        def done(pair):
+            code, text = pair
+            body = text.replace("OK\t", "", 1).strip()
+            mirror_info.configure(state="normal")
+            mirror_info.delete("1.0", "end")
+            mirror_info.insert("end", "apt-get update:\n" + (body or "нет вывода"))
+            mirror_info.configure(state="disabled")
+            if code == 0:
+                mirror_note.configure(text="Списки apt обновлены",
+                                      foreground="#1b6b1b")
+            elif code in (126, 127):
+                mirror_note.configure(text="Ввод пароля отменён",
+                                      foreground="#8a6d00")
+            else:
+                mirror_note.configure(text="apt-get update: ошибка",
+                                      foreground="#b00020")
+
+        run_in_thread("Обновление списков apt…", work, done)
+
     mirror_buttons = ttk.Frame(mirror_frame)
     mirror_buttons.pack(fill="x", pady=(6, 0))
     ttk.Button(mirror_buttons, text="Проверить",
                command=check_mirror).pack(side="left")
+    ttk.Button(mirror_buttons, text="Обновить списки apt",
+               command=update_apt_lists).pack(side="left", padx=6)
     ttk.Button(mirror_buttons, text="apt → локальное зеркало",
                command=use_local_apt).pack(side="left", padx=6)
     ttk.Button(mirror_buttons, text="apt → интернет",
@@ -3786,7 +3830,7 @@ def main():
                             "--install-pantum", "--install-panasonic", "--install-xerox",
                             "--touchpad-persist", "--apt-online", "--fix-dpkg", "--fix-repos",
                             "--fix-polkit", "--fix-timepolkit", "--fix-token", "--install-rutoken", "--install-archive", "--install-csp-archive",
-                            "--set-local-apt", "--unset-local-apt",
+                            "--set-local-apt", "--unset-local-apt", "--apt-update",
                             "--wifi-connect",
                             "--env-proxy", "--env-proxy-off", "--cert-system",
                             "--nss-tools"):
