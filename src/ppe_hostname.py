@@ -355,6 +355,21 @@ def mirror_status(probe=False):
                 lines.append("проверка зеркала: OK, файлов в манифесте: %d" % count)
             except Exception as error:  # noqa: BLE001
                 lines.append("проверка зеркала: ошибка (%s)" % error)
+        for line in apt:
+            parts = line.split()
+            uri = next((part for part in parts if part.startswith("http")), "")
+            if not uri:
+                continue
+            uri = uri.rstrip("/")
+            label = ("extended" if uri.endswith("extended")
+                     else "main" if uri.endswith("main") else uri)
+            try:
+                with urllib.request.urlopen(uri + "/Release", timeout=8) as response:
+                    ok = response.status == 200
+                    response.read(64)
+            except Exception:  # noqa: BLE001
+                ok = False
+            lines.append("репозиторий %s: %s" % (label, "OK" if ok else "НЕ ОТВЕЧАЕТ"))
     return "\n".join(lines)
 
 
@@ -369,8 +384,14 @@ def write_local_apt_repo():
         handle.write("# Создано АРМ ППЭ: локальное зеркало Astra\n")
         handle.write("\n".join(lines) + "\n")
     os.chmod(LOCAL_APT_PATH, 0o644)
-    run(["apt-get", "update", "-y"],
-        env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"), timeout=APT_TIMEOUT)
+    result = run(["apt-get", "update", "-y"],
+                 env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"),
+                 timeout=APT_TIMEOUT)
+    if result.returncode != 0:
+        output = ((result.stdout or "") + (result.stderr or "")).strip()
+        raise RuntimeError("apt-get update с локальным зеркалом не удался "
+                           "(файл %s оставлен для проверки):\n%s"
+                           % (LOCAL_APT_PATH, output[-800:]))
     return LOCAL_APT_PATH
 
 
@@ -3529,10 +3550,21 @@ def install_timedate_rule(user):
 CHECK_PACKAGES = ["qpdf", "pdfarranger", "okular", "foxitreader",
                  "libreoffice-core", "nautilus", "caja", "pycharm"]
 
+# Этих пакетов нет в репозиториях Astra — они ставятся из магазина easyastra.ru.
+STORE_PACKAGES = ("codeblocks", "devcpp", "pycharm", "r7-office", "foxitreader")
+
+# apt-cache policy пишет разное в зависимости от локали
+UNAVAILABLE_CANDIDATES = ("", "(нет)", "(отсутствует)", "(none)", "none")
+
 
 def packages_availability_text():
+    """Что видит apt: доступен ли пакет в текущих источниках."""
     lines = []
+    local_mirror = os.path.exists(LOCAL_APT_PATH)
     for name in CHECK_PACKAGES:
+        if name in STORE_PACKAGES:
+            lines.append("%s: ставится из магазина Astra (easyastra.ru)" % name)
+            continue
         result = run(["apt-cache", "policy", name])
         candidate = ""
         for line in result.stdout.splitlines():
@@ -3540,8 +3572,11 @@ def packages_availability_text():
             if stripped.startswith("Кандидат:") or stripped.startswith("Candidate:"):
                 candidate = stripped.split(":", 1)[1].strip()
                 break
-        if candidate and candidate != "(нет)":
+        if candidate.lower() not in UNAVAILABLE_CANDIDATES:
             lines.append("%s: доступен (%s)" % (name, candidate))
+        elif local_mirror:
+            lines.append("%s: НЕТ в локальном зеркале — проверьте, что "
+                         "синхронизированы main и extended" % name)
         else:
             lines.append("%s: НЕТ в репозиториях" % name)
     return "\n".join(lines)
