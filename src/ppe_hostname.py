@@ -28,6 +28,7 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -353,6 +354,13 @@ def mirror_status(probe=False):
                     data = response.read(65536).decode("utf-8", "replace")
                 count = len([line for line in data.splitlines() if line.strip()])
                 lines.append("проверка зеркала: OK, файлов в манифесте: %d" % count)
+            except urllib.error.HTTPError as error:
+                if error.code == 404:
+                    lines.append("проверка зеркала: 404 — сервер не отдаёт файлы по "
+                                 "адресу %s\n  проверьте root nginx: файлы должны "
+                                 "лежать по пути /ppe/…" % url)
+                else:
+                    lines.append("проверка зеркала: ошибка HTTP %s" % error.code)
             except Exception as error:  # noqa: BLE001
                 lines.append("проверка зеркала: ошибка (%s)" % error)
         for line in apt:
@@ -363,13 +371,19 @@ def mirror_status(probe=False):
             uri = uri.rstrip("/")
             label = ("extended" if uri.endswith("extended")
                      else "main" if uri.endswith("main") else uri)
+            hint = ""
             try:
                 with urllib.request.urlopen(uri + "/Release", timeout=8) as response:
                     ok = response.status == 200
                     response.read(64)
+            except urllib.error.HTTPError as error:
+                ok = False
+                if error.code == 404:
+                    hint = " (404: файлы не по этому пути — проверьте root nginx)"
             except Exception:  # noqa: BLE001
                 ok = False
-            lines.append("репозиторий %s: %s" % (label, "OK" if ok else "НЕ ОТВЕЧАЕТ"))
+            lines.append("репозиторий %s: %s%s"
+                         % (label, "OK" if ok else "НЕ ОТВЕЧАЕТ", hint))
     return "\n".join(lines)
 
 

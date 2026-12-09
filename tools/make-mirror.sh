@@ -17,6 +17,11 @@
 set -eu
 
 ROOT=${ROOT:-/srv/ppe}
+ROOT=${ROOT%/}
+# Утилита и apt ходят по адресам вида http://ppe-mirror/ppe/..., поэтому nginx
+# должен смотреть на родителя ROOT, а «ppe» остаётся префиксом в URL.
+SERVE_ROOT=$(dirname "$ROOT")
+PREFIX=$(basename "$ROOT")
 MIRROR=${MIRROR:-/srv/apt-mirror}
 HOSTNAME_NAME=${HOSTNAME_NAME:-ppe-mirror}
 ASTRA_URL=https://download.astralinux.ru/astra/stable/1.8_x86-64
@@ -59,7 +64,7 @@ cat > /etc/nginx/sites-available/ppe-mirror <<EOF
 server {
     listen 80;
     server_name $HOSTNAME_NAME $HOSTNAME_NAME.local _;
-    root $ROOT;
+    root $SERVE_ROOT;
     autoindex on;
     location / { try_files \$uri \$uri/ =404; }
 }
@@ -97,9 +102,28 @@ sha256sum ./*.deb ./*.rpm ./*.so ./*.crt ./*.tar.gz 2>/dev/null > manifest.txt
 wc -l < manifest.txt | xargs printf '  файлов в манифесте: %s\n'
 
 log "Проверка по HTTP"
-curl -fsS -o /dev/null "http://127.0.0.1/files/manifest.txt" && echo "  /files/manifest.txt — OK"
-curl -fsS -o /dev/null "http://127.0.0.1/astra/stable/1.8_x86-64/repository-main/Release" \
-    && echo "  /astra/stable/…/repository-main/Release — OK"
+check_url() {
+    if curl -fsS -o /dev/null "http://127.0.0.1/$PREFIX/$1"; then
+        echo "  /$PREFIX/$1 — OK"
+    else
+        echo "  /$PREFIX/$1 — НЕ ОТДАЁТСЯ" >&2
+        echo "     проверьте root в /etc/nginx/sites-available/ppe-mirror" >&2
+        echo "     (должно быть: root $SERVE_ROOT;)" >&2
+        FAILED=1
+    fi
+}
+check_url "files/manifest.txt"
+check_url "astra/stable/1.8_x86-64/repository-main/Release"
+check_url "astra/stable/1.8_x86-64/repository-extended/Release"
+
+if [ "${FAILED:-0}" = "1" ]; then
+    cat >&2 <<'WARN'
+
+ВНИМАНИЕ: nginx не отдаёт файлы по ожидаемым адресам. Исправьте root и перезагрузите:
+    sudo sed -i 's|root .*;|root '"$SERVE_ROOT"';|' /etc/nginx/sites-available/ppe-mirror
+    sudo nginx -t && sudo systemctl reload nginx   # в WSL без systemd: sudo nginx -s reload
+WARN
+fi
 
 cat <<EOF
 
@@ -112,12 +136,12 @@ cat <<EOF
 
 [downloads]
 sources = local,internet
-local_base = http://$HOSTNAME_NAME/ppe
+local_base = http://$HOSTNAME_NAME/$PREFIX
 internet_base = $STORE_URL
 
 [apt]
-repo = deb [trusted=yes] http://$HOSTNAME_NAME/ppe/astra/stable/1.8_x86-64/repository-main 1.8_x86-64 main contrib non-free non-free-firmware
-       deb [trusted=yes] http://$HOSTNAME_NAME/ppe/astra/stable/1.8_x86-64/repository-extended 1.8_x86-64 main contrib non-free non-free-firmware
+repo = deb [trusted=yes] http://$HOSTNAME_NAME/$PREFIX/astra/stable/1.8_x86-64/repository-main 1.8_x86-64 main contrib non-free non-free-firmware
+       deb [trusted=yes] http://$HOSTNAME_NAME/$PREFIX/astra/stable/1.8_x86-64/repository-extended 1.8_x86-64 main contrib non-free non-free-firmware
 
 3) Проверка на АРМ:  ./ppe-hostname --check-mirror
 4) Переключение apt: «Фикс» → «Локальный сервер» → «apt → локальное зеркало»
