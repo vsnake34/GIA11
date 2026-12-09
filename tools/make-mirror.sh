@@ -113,8 +113,9 @@ check_url() {
     fi
 }
 check_url "files/manifest.txt"
-check_url "astra/stable/1.8_x86-64/repository-main/Release"
-check_url "astra/stable/1.8_x86-64/repository-extended/Release"
+# Release лежит в dists/<suite>/Release, а не в корне репозитория
+check_url "astra/stable/1.8_x86-64/repository-main/dists/1.8_x86-64/Release"
+check_url "astra/stable/1.8_x86-64/repository-extended/dists/1.8_x86-64/Release"
 
 if [ "${FAILED:-0}" = "1" ]; then
     cat >&2 <<'WARN'

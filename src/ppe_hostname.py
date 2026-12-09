@@ -368,12 +368,19 @@ def mirror_status(probe=False):
             uri = next((part for part in parts if part.startswith("http")), "")
             if not uri:
                 continue
+            # в строке deb после URI идёт suite (например, 1.8_x86-64),
+            # а Release лежит в <uri>/dists/<suite>/Release
+            position = parts.index(uri) if uri in parts else -1
+            suite = (parts[position + 1]
+                     if 0 <= position < len(parts) - 1 else "")
             uri = uri.rstrip("/")
             label = ("extended" if uri.endswith("extended")
                      else "main" if uri.endswith("main") else uri)
+            release_url = (uri + "/dists/" + suite + "/Release" if suite
+                           else uri + "/Release")
             hint = ""
             try:
-                with urllib.request.urlopen(uri + "/Release", timeout=8) as response:
+                with urllib.request.urlopen(release_url, timeout=8) as response:
                     ok = response.status == 200
                     response.read(64)
             except urllib.error.HTTPError as error:
