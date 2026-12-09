@@ -389,6 +389,21 @@ def mirror_status(probe=False):
                     hint = " (404: файлы не по этому пути — проверьте root nginx)"
             except Exception:  # noqa: BLE001
                 ok = False
+            if ok and suite:
+                # Release есть — теперь проверяем индекс пакетов: без него
+                # apt просто не видит содержимое репозитория.
+                index_url = "%s/dists/%s/main/binary-amd64/Packages.gz" % (uri, suite)
+                try:
+                    with urllib.request.urlopen(index_url, timeout=8) as response:
+                        has_index = response.status == 200
+                        response.read(64)
+                except Exception:  # noqa: BLE001
+                    has_index = False
+                if not has_index:
+                    lines.append("репозиторий %s: индекс пакетов НЕ скачан "
+                                 "(Release есть, Packages.gz отсутствует — "
+                                 "apt-mirror не завершён)" % label)
+                    continue
             lines.append("репозиторий %s: %s%s"
                          % (label, "OK" if ok else "НЕ ОТВЕЧАЕТ", hint))
     return "\n".join(lines)
