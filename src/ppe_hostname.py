@@ -593,11 +593,20 @@ def write_local_apt_repo():
     if result.returncode != 0 or "ppe-mirror" in output and (
             "Не удалось получить" in output or "Ошб:" in output
             or "Err:" in output):
+        hint = ""
+        if "404" in output:
+            hint = ("\n\nСервер отвечает 404: на зеркале нет файлов Release/"
+                    "InRelease. Обычно это значит, что не скачан каталог dists. "
+                    "На сервере выполните\n"
+                    "    sudo rm -rf /srv/apt-mirror/mirror/download.astralinux.ru/"
+                    "astra/stable/1.8_x86-64/repository-*/dists\n"
+                    "    sudo apt-mirror /etc/apt/mirror.list\n"
+                    "и проверьте\n"
+                    "    curl -I http://ppe-mirror/ppe/astra/stable/1.8_x86-64/"
+                    "repository-main/dists/1.8_x86-64/Release")
         raise RuntimeError("apt-get update не смог прочитать локальное зеркало "
-                           "(файл %s оставлен для проверки).\n"
-                           "Проверьте, что сервер доступен по HTTP с этой машины "
-                           "и что nginx отдаёт /ppe/…\n\n%s"
-                           % (LOCAL_APT_PATH, output[-900:]))
+                           "(файл %s оставлен для проверки).%s\n\n%s"
+                           % (LOCAL_APT_PATH, hint, output[-900:]))
     return LOCAL_APT_PATH
 
 
