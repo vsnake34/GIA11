@@ -1282,6 +1282,26 @@ def fetch_panasonic_rpm():
     return path
 
 
+def ensure_packages(names, timeout=APT_TIMEOUT):
+    """Поставить пакеты из репозитория и объяснить, если их там нет."""
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+    result = run(["apt-get", "install", "-y"] + list(names), env=env,
+                 timeout=timeout)
+    if result.returncode != 0:
+        output = ((result.stdout or "") + (result.stderr or "")).strip()
+        lower = output.lower()
+        hint = ""
+        if ("unable to locate" in lower or "невозможно найти" in lower
+                or "не удалось найти" in lower):
+            hint = ("\n\nПакета нет в текущих источниках. Если работаете от "
+                    "локального зеркала — обновите его на сервере "
+                    "(sudo apt-mirror /etc/apt/mirror.list) и повторите "
+                    "«Фикс» → «Обновить списки apt».")
+        raise RuntimeError("не удалось установить %s:%s\n%s"
+                           % (", ".join(names), hint, output[-500:]))
+    return True
+
+
 def install_deb_paths(paths):
     env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
     for path in paths:
@@ -1566,13 +1586,15 @@ def helper_main(argv):
                 for name in files:
                     if name.endswith(".deb"):
                         debs.append(os.path.join(root, name))
+            # берём все пакеты КриптоПро из архива (как штатный install.sh):
+            # capilite, kc1, ca-certs, import-ca-certs, pki-* и модули чтения
             wanted = [path for path in debs
-                      if os.path.basename(path).startswith(
-                          ("lsb-cprocsp-base", "lsb-cprocsp-rdr-",
-                           "lsb-cprocsp-pkcs11", "cprocsp-rdr-",
-                           "cprocsp-curl", "cprocsp-certprop"))]
+                      if os.path.basename(path).startswith(("lsb-cprocsp-",
+                                                            "cprocsp-"))]
             if not wanted:
                 raise RuntimeError("в архиве не найдены пакеты КриптоПро")
+            # модули сканеров КриптоПро требуют sane из репозитория
+            ensure_packages(["sane"])
             install_deb_paths(sorted(wanted))
             print("OK\t%d" % len(wanted))
             return 0
@@ -4083,7 +4105,7 @@ def install_timedate_rule(user):
     return path
 
 
-CHECK_PACKAGES = ["qpdf", "pdfarranger", "okular", "foxitreader",
+CHECK_PACKAGES = ["sane", "qpdf", "pdfarranger", "okular", "foxitreader",
                  "libreoffice-core", "nautilus", "caja", "pycharm"]
 
 # Этих пакетов нет в репозиториях Astra — они ставятся из магазина easyastra.ru.
