@@ -13,9 +13,13 @@ Python-код. Приложение с вкладками:
 терминал не требуется.
 """
 
+import atexit
 import configparser
 import glob
 import importlib
+import io
+import json
+import select
 import ipaddress
 import os
 import re
@@ -597,6 +601,121 @@ def helper_target():
     return self_path()
 
 
+class RootSession:
+    """Один pkexec на всё время работы: дальше команды идут в root-процесс.
+
+    Это убирает повторный ввод пароля на каждое действие: диалог polkit
+    появляется один раз, при первом привилегированном шаге.
+    """
+
+    def __init__(self):
+        self.process = None
+        self.lock = threading.Lock()
+
+    def close(self):
+        process, self.process = self.process, None
+        if process is not None:
+            try:
+                process.stdin.close()
+            except (OSError, ValueError):
+                pass
+            try:
+                process.wait(timeout=5)
+            except (subprocess.SubprocessError, OSError):
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+
+    def _start(self):
+        command = ["pkexec", self_path(), "--serve"]
+        self.process = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        # Проверяем, что процессы действительно run as root (иначе pkexec
+        # не смог авторизовать, и надо идти старым путём).
+        if self._request({"ping": True}, timeout=120) is None:
+            self.close()
+            return False
+        return True
+
+    def _request(self, payload, timeout):
+        process = self.process
+        if process is None:
+            return None
+        try:
+            process.stdin.write(json.dumps(payload) + "\n")
+            process.stdin.flush()
+        except (OSError, ValueError):
+            return None
+        ready, _, _ = select.select([process.stdout], [], [], timeout)
+        if not ready:
+            return None
+        line = process.stdout.readline()
+        if not line:
+            return None
+        try:
+            data = json.loads(line)
+        except ValueError:
+            return None
+        return data
+
+    def run(self, args, timeout=1800):
+        """Выполнить действие; None — если сессия недоступна."""
+        with self.lock:
+            if self.process is None and not self._start():
+                return None
+            data = self._request({"args": list(args)}, timeout)
+            if data is None:
+                self.close()
+                return None
+            return subprocess.CompletedProcess(
+                ["ppe-hostname"] + list(args), int(data.get("code", 1)),
+                str(data.get("out", "")), "")
+
+
+ROOT_SESSION = RootSession()
+atexit.register(ROOT_SESSION.close)
+
+
+
+def serve_forever():
+    """Режим root-хелпера: читает JSON-команды со stdin и отвечает результатом."""
+    if os.geteuid() != 0:
+        print("ERROR\tрежим --serve запускается только от root", file=sys.stderr)
+        return 3
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            payload = json.loads(line)
+        except ValueError:
+            print(json.dumps({"code": 1, "out": "ERROR\tнекорректный запрос"}),
+                  flush=True)
+            continue
+        if payload.get("ping"):
+            print(json.dumps({"code": 0, "out": "OK\tpong"}), flush=True)
+            continue
+        args = payload.get("args") or []
+        if not isinstance(args, list) or not args:
+            print(json.dumps({"code": 1, "out": "ERROR\tпустая команда"}),
+                  flush=True)
+            continue
+        buffer = io.StringIO()
+        original = sys.stdout
+        sys.stdout = buffer
+        try:
+            code = helper_main([str(item) for item in args])
+        except Exception as error:  # noqa: BLE001
+            code = 1
+            print("ERROR\t" + str(error))
+        finally:
+            sys.stdout = original
+        print(json.dumps({"code": code, "out": buffer.getvalue()}), flush=True)
+    return 0
+
+
 def privileged(extra_args):
     """Выполнить helper от root: pkexec, иначе sudo + диалог пароля."""
     args = list(extra_args)
@@ -605,6 +724,12 @@ def privileged(extra_args):
     else:
         target = helper_target()
     command = [target] + args
+
+    # Сначала — долгоживущая root-сессия (один пароль на запуск утилиты).
+    if not os.environ.get("PPE_NO_PERSIST"):
+        session_result = ROOT_SESSION.run(args)
+        if session_result is not None:
+            return session_result
 
     pkexec_result = None
     try:
@@ -1622,7 +1747,8 @@ def gui_main():
     ttk.Label(tab_start,
               text="Шаги идут сверху вниз. «Открыть» переключает на нужную вкладку, "
                    "«Далее» ведёт по порядку, «Проверить всё» собирает отчёт "
-                   "о состоянии машины.",
+                   "о состоянии машины. Пароль администратора спрашивается "
+                   "один раз за запуск.",
               wraplength=800, foreground="#444444").pack(anchor="w", pady=(4, 8))
 
     steps = [
@@ -4152,6 +4278,8 @@ def self_test():
 
 def main():
     argv = sys.argv[1:]
+    if argv and argv[0] == "--serve":
+        return serve_forever()
     if argv and argv[0] == "--install-user":
         return helper_main(argv)
     if argv and argv[0] in ("--apply", "--install", "--net-static", "--net-dhcp",
