@@ -2329,6 +2329,87 @@ def gui_main():
 
     root.after(700, refresh_kege)
 
+    KEGE_APT = ["python3", "g++", "gdb", "openjdk-17-jdk", "fpc",
+                "kate", "gedit", "gimp", "inkscape", "kolourpaint",
+                "p7zip-full", "ark", "zip", "unzip",
+                "nautilus", "caja", "mc",
+                "libreoffice", "libreoffice-writer", "libreoffice-calc",
+                "libreoffice-impress", "okular", "pdfarranger", "qpdf"]
+    KEGE_STORE = [
+        (CODEBLOCKS_URL, "codeblocks.deb", "Code::Blocks"),
+        (DEVCPP_URL, "devcpp.deb", "Dev-C++"),
+        (FOXIT_URL, "foxitreader.deb", "Foxit Reader"),
+        (PYCHARM_URL, "pycharm.deb", "PyCharm"),
+        (R7OFFICE_URL, "r7-office.deb", "R7-Office"),
+    ]
+
+    def update_progress(text):
+        root.after(0, lambda: open_progress(text))
+
+    def install_all_kege():
+        if not messagebox.askyesno(
+                APP_TITLE,
+                "Установить все программы для КЕГЭ?\n\n"
+                "Из репозиториев: Python 3, G++, GDB, JDK 17, Free Pascal, "
+                "LibreOffice, Kate, Gedit, GIMP, Inkscape, KolourPaint, "
+                "7-Zip, Ark, zip/unzip, Nautilus, Caja, MC, Okular, "
+                "PDF Arranger, qpdf.\n\n"
+                "Из магазина Astra: Code::Blocks, Dev-C++, Foxit Reader, "
+                "PyCharm, R7-Office (~1 ГБ, скачивание займёт время).\n\n"
+                "Уже установленное будет пропущено. Продолжить?"):
+            return
+
+        def work():
+            errors = []
+            update_progress("Установка программ из репозиториев…")
+            result = privileged(["--apt-online", "|".join(KEGE_APT)])
+            if result.returncode != 0:
+                detail = (result.stdout or result.stderr or "").strip()
+                errors.append("пакеты из репозиториев: " + detail[-300:])
+            for url, filename, title in KEGE_STORE:
+                update_progress("Скачивание и установка: %s…" % title)
+                try:
+                    path = fetch_package(url, filename)
+                except Exception as error:  # noqa: BLE001
+                    errors.append("%s — скачать не удалось: %s" % (title, error))
+                    continue
+                try:
+                    installed = privileged(["--apt-install", path])
+                finally:
+                    shutil.rmtree(os.path.dirname(path), ignore_errors=True)
+                if installed.returncode != 0:
+                    detail = (installed.stdout or installed.stderr or "").strip()
+                    errors.append("%s: %s" % (title, detail[-200:]))
+            return errors
+
+        def done(errors):
+            refresh_kege()
+            if errors:
+                messagebox.showerror(
+                    APP_TITLE,
+                    "Не всё установилось:\n\n" + "\n".join(errors[:8]) +
+                    "\n\nПовторите кнопкой «Установить всё» — уже "
+                    "установленное будет пропущено.")
+            else:
+                messagebox.showinfo(APP_TITLE,
+                                    "Все программы для КЕГЭ установлены.")
+
+        def failed(error):
+            refresh_kege()
+            messagebox.showerror(APP_TITLE, "Установка прервана:\n" + str(error))
+
+        run_in_thread("Установка всех программ КЕГЭ…", work, done, failed=failed)
+
+    all_frame = ttk.LabelFrame(kege_body, text="Установить всё сразу", padding=8)
+    all_frame.pack(fill="x", pady=(6, 0))
+    ttk.Label(all_frame,
+              text="Один клик: программы из репозиториев и из магазина Astra "
+                   "(Code::Blocks, Dev-C++, Foxit, PyCharm, R7-Office). "
+                   "Отдельные кнопки ниже нужны только для добора.",
+              wraplength=800, foreground="#444444").pack(anchor="w")
+    ttk.Button(all_frame, text="Установить всё",
+               command=install_all_kege).pack(anchor="w", pady=(6, 0))
+
     env_frame = ttk.LabelFrame(kege_body, text="Среды программирования", padding=8)
     env_frame.pack(fill="x", pady=(6, 0))
     ttk.Label(env_frame,
