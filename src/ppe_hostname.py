@@ -1492,8 +1492,8 @@ def gui_main():
 
     root = tk.Tk()
     root.title(APP_TITLE)
-    root.geometry("860x700")
-    root.minsize(820, 640)
+    root.geometry("980x740")
+    root.minsize(920, 680)
     style = ttk.Style(root)
     try:
         style.theme_use("clam")
@@ -1515,15 +1515,112 @@ def gui_main():
     def status_label(parent):
         return ttk.Label(parent, text="", foreground="#555555", wraplength=700)
 
+    # ----- вкладка «С чего начать»: жёсткая последовательность шагов
+    tab_start = ttk.Frame(notebook, padding=12)
+    ttk.Label(tab_start, text="С чего начать",
+              font=("Sans", 12, "bold")).pack(anchor="w")
+    ttk.Label(tab_start,
+              text="Шаги идут сверху вниз. «Открыть» переключает на нужную вкладку, "
+                   "«Далее» ведёт по порядку, «Проверить всё» собирает отчёт "
+                   "о состоянии машины.",
+              wraplength=800, foreground="#444444").pack(anchor="w", pady=(4, 8))
+
+    steps = [
+        ("Имя компьютера", "Уникальное имя в сети ППЭ и запись в /etc/hosts."),
+        ("Сеть: IP, шлюз, DNS", "Статический адрес, DNS 95.167.167.95/.96, MTU 1500."),
+        ("Wi-Fi", "Если станция подключена по беспроводной сети."),
+        ("Прокси ЕСПД", "10.0.<код региона>.52:3128 — системно и в Firefox."),
+        ("Сертификат ЕСПД", "Корневой сертификат в системное хранилище и NSS."),
+        ("Программы КЕГЭ", "Python, G++, GDB, JDK, IDE, офис, PDF, архивы."),
+        ("Оборудование", "Драйверы Pantum/Panasonic/Xerox, токены, КриптоПро."),
+        ("Проверка и исправление", "Репозитории, dpkg, polkit, локальное зеркало."),
+    ]
+    start_list = ttk.Frame(tab_start)
+    start_list.pack(fill="x")
+    for number, (title, hint) in enumerate(steps, start=1):
+        row = ttk.Frame(start_list)
+        row.pack(fill="x", pady=2)
+        ttk.Label(row, text="%d." % number, width=3,
+                  font=("Sans", 10, "bold")).pack(side="left", anchor="n")
+        ttk.Label(row, text=title, width=25,
+                  font=("Sans", 10, "bold")).pack(side="left", anchor="n")
+        ttk.Label(row, text=hint, wraplength=430,
+                  foreground="#444444").pack(side="left", anchor="n")
+        ttk.Button(row, text="Открыть", width=9,
+                   command=lambda i=number: notebook.select(i)).pack(side="right")
+
+    start_buttons = ttk.Frame(tab_start)
+    start_buttons.pack(fill="x", pady=(10, 0))
+
+    def next_step():
+        current = notebook.index(notebook.select())
+        notebook.select(min(current + 1, len(steps)))
+
+    ttk.Button(start_buttons, text="Далее →",
+               command=next_step).pack(side="left")
+
+    start_status = status_label(tab_start)
+    start_status.pack(anchor="w", pady=(10, 0))
+
+    def show_report(title, body):
+        window = tk.Toplevel(root)
+        window.title(title)
+        window.transient(root)
+        window.geometry("780x540")
+        frame = ttk.Frame(window, padding=10)
+        frame.pack(fill="both", expand=True)
+        box = tk.Text(frame, wrap="word", font=("Monospace", 9))
+        scroll = ttk.Scrollbar(frame, orient="vertical", command=box.yview)
+        box.configure(yscrollcommand=scroll.set)
+        box.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        box.insert("end", body)
+        box.configure(state="disabled")
+        ttk.Button(window, text="Закрыть",
+                   command=window.destroy).pack(pady=(0, 10))
+
+    def check_all_start():
+        def work():
+            parts = ["Имя ПК: " + current_hostname(), ""]
+            devices = ethernet_devices()
+            parts.append(network_info_text(devices[0]) if devices
+                         else "Проводной интерфейс не найден")
+            parts.append("")
+            try:
+                env_text = read_text("/etc/environment")
+            except OSError:
+                env_text = ""
+            parts.append("Прокси в /etc/environment: " +
+                         ("настроен" if "proxy" in env_text.lower()
+                          else "не настроен"))
+            cert_path = "/usr/local/share/ca-certificates/espd-ca.crt"
+            parts.append("Сертификат ЕСПД: " +
+                         ("установлен" if os.path.exists(cert_path)
+                          else "не установлен"))
+            parts.append("")
+            parts.append(kege_status_text())
+            parts.append("")
+            parts.append(scanners_text())
+            parts.append("")
+            parts.append(dpkg_status_text())
+            parts.append("")
+            parts.append(mirror_status(probe=True))
+            return "\n".join(parts)
+
+        def done(text):
+            start_status.configure(text="Проверка выполнена", foreground="#1b6b1b")
+            show_report("Проверка состояния рабочего места", text)
+
+        run_in_thread("Проверка состояния…", work, done)
+
+    ttk.Button(start_buttons, text="Проверить всё",
+               command=check_all_start).pack(side="left", padx=6)
+
     # ----- вкладка «Имя ПК»
     tab_host = ttk.Frame(notebook, padding=12)
-    notebook.add(tab_host, text="Имя ПК")
     tab_equip = ttk.Frame(notebook, padding=12)
-    notebook.add(tab_equip, text="Оборудование")
     tab_kege = ttk.Frame(notebook, padding=12)
-    notebook.add(tab_kege, text="КЕГЭ")
     tab_fix = ttk.Frame(notebook, padding=12)
-    notebook.add(tab_fix, text="Фикс")
     fix_canvas = tk.Canvas(tab_fix, highlightthickness=0)
     fix_scroll = ttk.Scrollbar(tab_fix, orient="vertical", command=fix_canvas.yview)
     fix_body = ttk.Frame(fix_canvas)
@@ -1640,7 +1737,6 @@ def gui_main():
 
     # ----- вкладка «Сеть (IP)»
     tab_net = ttk.Frame(notebook, padding=12)
-    notebook.add(tab_net, text="Сеть (IP)")
     ttk.Label(tab_net, text="Статический IP-адрес (диапазон ЕСПД)",
               font=("Sans", 12, "bold")).pack(anchor="w")
     ttk.Label(tab_net,
@@ -1726,7 +1822,6 @@ def gui_main():
 
     # ----- вкладка «Wi-Fi»
     tab_wifi = ttk.Frame(notebook, padding=12)
-    notebook.add(tab_wifi, text="Wi-Fi")
     ttk.Label(tab_wifi, text="Подключение к Wi-Fi",
               font=("Sans", 12, "bold")).pack(anchor="w")
     ttk.Label(tab_wifi,
@@ -2720,7 +2815,6 @@ def gui_main():
 
     # ----- вкладка «Прокси»
     tab_proxy = ttk.Frame(notebook, padding=12)
-    notebook.add(tab_proxy, text="Прокси")
     ttk.Label(tab_proxy, text="Прокси-сервер ЕСПД",
               font=("Sans", 12, "bold")).pack(anchor="w")
     ttk.Label(tab_proxy,
@@ -2807,7 +2901,6 @@ def gui_main():
 
     # ----- вкладка «Сертификат»
     tab_cert = ttk.Frame(notebook, padding=12)
-    notebook.add(tab_cert, text="Сертификат")
     ttk.Label(tab_cert, text="Корневой сертификат ЕСПД",
               font=("Sans", 12, "bold")).pack(anchor="w")
     ttk.Label(tab_cert,
@@ -3085,6 +3178,18 @@ def gui_main():
                             "Откройте «Фикс» → «Исправить репозитории (включить сетевые)» "
                             "и повторите установку.")
             messagebox.showerror(APP_TITLE, message)
+
+    for widget, title in ((tab_start, "Порядок"),
+                          (tab_host, "1. Имя ПК"),
+                          (tab_net, "2. Сеть"),
+                          (tab_wifi, "3. Wi-Fi"),
+                          (tab_proxy, "4. Прокси"),
+                          (tab_cert, "5. Сертификат"),
+                          (tab_kege, "6. КЕГЭ"),
+                          (tab_equip, "7. Оборуд."),
+                          (tab_fix, "8. Проверка")):
+        notebook.add(widget, text=title)
+    notebook.select(0)
 
     for index, arg in enumerate(sys.argv):
         if arg == "--tab" and index + 1 < len(sys.argv):
