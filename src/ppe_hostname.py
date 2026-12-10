@@ -2455,44 +2455,41 @@ def gui_main():
 
     root.after(700, refresh_kege)
 
-    KEGE_APT = ["python3", "g++", "gdb", "openjdk-17-jdk", "fpc",
-                "kate", "gedit", "gimp", "inkscape", "kolourpaint",
-                "p7zip-full", "ark", "zip", "unzip",
-                "nautilus", "caja", "mc",
-                "libreoffice", "libreoffice-writer", "libreoffice-calc",
-                "libreoffice-impress", "okular", "pdfarranger", "qpdf"]
-    KEGE_STORE = [
-        (CODEBLOCKS_URL, "codeblocks.deb", "Code::Blocks"),
-        (DEVCPP_URL, "devcpp.deb", "Dev-C++"),
-        (FOXIT_URL, "foxitreader.deb", "Foxit Reader"),
-        (PYCHARM_URL, "pycharm.deb", "PyCharm"),
-        (R7OFFICE_URL, "r7-office.deb", "R7-Office"),
-    ]
-
     def update_progress(text):
         root.after(0, lambda: open_progress(text))
 
     def install_all_kege():
-        if not messagebox.askyesno(
-                APP_TITLE,
-                "Установить все программы для КЕГЭ?\n\n"
-                "Из репозиториев: Python 3, G++, GDB, JDK 17, Free Pascal, "
-                "LibreOffice, Kate, Gedit, GIMP, Inkscape, KolourPaint, "
-                "7-Zip, Ark, zip/unzip, Nautilus, Caja, MC, Okular, "
-                "PDF Arranger, qpdf.\n\n"
-                "Из магазина Astra: Code::Blocks, Dev-C++, Foxit Reader, "
-                "PyCharm, R7-Office (~1 ГБ, скачивание займёт время).\n\n"
-                "Уже установленное будет пропущено. Продолжить?"):
+        apt_todo, apt_skip, store_todo, store_skip = plan_kege_install()
+        if not apt_todo and not store_todo:
+            refresh_kege()
+            messagebox.showinfo(APP_TITLE,
+                                "Всё уже установлено, ставить нечего.")
+            return
+        parts = ["Будет установлено:"]
+        if apt_todo:
+            parts.append("• из репозиториев: %d пакет(ов)" % len(apt_todo))
+        if store_todo:
+            parts.append("• из магазина: " +
+                         ", ".join(title for _, _, title in store_todo))
+        skipped = len(apt_skip) + len(store_skip)
+        if skipped:
+            parts.append("")
+            parts.append("Уже установлено (пропускаю, качать заново не буду): %d"
+                         % skipped)
+        parts.append("")
+        parts.append("Продолжить?")
+        if not messagebox.askyesno(APP_TITLE, "\n".join(parts)):
             return
 
         def work():
             errors = []
-            update_progress("Установка программ из репозиториев…")
-            result = privileged(["--apt-online", "|".join(KEGE_APT)])
-            if result.returncode != 0:
-                detail = (result.stdout or result.stderr or "").strip()
-                errors.append("пакеты из репозиториев: " + detail[-300:])
-            for url, filename, title in KEGE_STORE:
+            if apt_todo:
+                update_progress("Установка пакетов из репозиториев…")
+                result = privileged(["--apt-online", "|".join(apt_todo)])
+                if result.returncode != 0:
+                    detail = (result.stdout or result.stderr or "").strip()
+                    errors.append("пакеты из репозиториев: " + detail[-300:])
+            for url, filename, title in store_todo:
                 update_progress("Скачивание и установка: %s…" % title)
                 try:
                     path = fetch_package(url, filename)
@@ -2506,9 +2503,10 @@ def gui_main():
                 if installed.returncode != 0:
                     detail = (installed.stdout or installed.stderr or "").strip()
                     errors.append("%s: %s" % (title, detail[-200:]))
-            return errors
+            return errors, skipped
 
-        def done(errors):
+        def done(payload):
+            errors, already = payload
             refresh_kege()
             if errors:
                 messagebox.showerror(
@@ -2517,8 +2515,10 @@ def gui_main():
                     "\n\nПовторите кнопкой «Установить всё» — уже "
                     "установленное будет пропущено.")
             else:
-                messagebox.showinfo(APP_TITLE,
-                                    "Все программы для КЕГЭ установлены.")
+                messagebox.showinfo(
+                    APP_TITLE,
+                    "Готово.\nУстановлено сейчас: %d.\nУже было установлено: %d."
+                    % (len(apt_todo) + len(store_todo), already))
 
         def failed(error):
             refresh_kege()
@@ -2531,7 +2531,8 @@ def gui_main():
     ttk.Label(all_frame,
               text="Один клик: программы из репозиториев и из магазина Astra "
                    "(Code::Blocks, Dev-C++, Foxit, PyCharm, R7-Office). "
-                   "Отдельные кнопки ниже нужны только для добора.",
+                   "Уже установленное и актуальное пропускается — заново не "
+                   "скачивается. Отдельные кнопки ниже нужны только для добора.",
               wraplength=800, foreground="#444444").pack(anchor="w")
     ttk.Button(all_frame, text="Установить всё",
                command=install_all_kege).pack(anchor="w", pady=(6, 0))
@@ -4090,6 +4091,94 @@ STORE_PACKAGES = ("codeblocks", "devcpp", "pycharm", "r7-office", "foxitreader")
 
 # apt-cache policy пишет разное в зависимости от локали
 UNAVAILABLE_CANDIDATES = ("", "(нет)", "(отсутствует)", "(none)", "none")
+
+
+KEGE_APT_PACKAGES = ["python3", "g++", "gdb", "openjdk-17-jdk", "fpc",
+                     "kate", "gedit", "gimp", "inkscape", "kolourpaint",
+                     "p7zip-full", "ark", "zip", "unzip",
+                     "nautilus", "caja", "mc",
+                     "libreoffice", "libreoffice-writer", "libreoffice-calc",
+                     "libreoffice-impress", "okular", "pdfarranger", "qpdf"]
+
+KEGE_STORE_PACKAGES = [
+    (CODEBLOCKS_URL, "codeblocks.deb", "Code::Blocks"),
+    (DEVCPP_URL, "devcpp.deb", "Dev-C++"),
+    (FOXIT_URL, "foxitreader.deb", "Foxit Reader"),
+    (PYCHARM_URL, "pycharm.deb", "PyCharm"),
+    (R7OFFICE_URL, "r7-office.deb", "R7-Office"),
+]
+
+# имя пакета dpkg для файла из магазина
+STORE_PACKAGE_NAMES = {"codeblocks.deb": "codeblocks",
+                       "devcpp.deb": "devcpp",
+                       "foxitreader.deb": "foxitreader",
+                       "pycharm.deb": "pycharm",
+                       "r7-office.deb": "r7-office"}
+
+
+def apt_candidate(name):
+    """Версия-кандидат в репозиториях ('' если пакета нет)."""
+    result = run(["apt-cache", "policy", name])
+    for line in result.stdout.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Кандидат:") or stripped.startswith("Candidate:"):
+            value = stripped.split(":", 1)[1].strip()
+            return "" if value.lower() in UNAVAILABLE_CANDIDATES else value
+    return ""
+
+
+def version_at_least(current, required):
+    """current >= required по правилам сравнения версий dpkg."""
+    if not current or not required:
+        return False
+    result = run(["dpkg", "--compare-versions", current, "ge", required])
+    return result.returncode == 0
+
+
+def store_versions():
+    """Версии файлов магазина на зеркале: {имя файла: версия}."""
+    versions = {}
+    for base in local_mirror_bases():
+        url = base + MIRROR_FILES_SUBDIR + "/versions.txt"
+        try:
+            with urllib.request.urlopen(url, timeout=6) as response:
+                data = response.read().decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            continue
+        for line in data.splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                versions[parts[0]] = parts[1]
+        break
+    return versions
+
+
+def plan_kege_install():
+    """Что реально надо ставить: (apt_todo, apt_skip, store_todo, store_skip).
+
+    Установленное и не устаревшее пропускается, чтобы не качать заново
+    сотни мегабайт.
+    """
+    apt_todo, apt_skip = [], []
+    for name in KEGE_APT_PACKAGES:
+        current = _pkg_version(name)
+        candidate = apt_candidate(name)
+        if current and (not candidate or version_at_least(current, candidate)):
+            apt_skip.append((name, current))
+        else:
+            apt_todo.append(name)
+
+    versions = store_versions()
+    store_todo, store_skip = [], []
+    for url, filename, title in KEGE_STORE_PACKAGES:
+        package = STORE_PACKAGE_NAMES.get(filename, "")
+        current = _pkg_version(package) if package else ""
+        fresh = versions.get(filename, "")
+        if current and (not fresh or version_at_least(current, fresh)):
+            store_skip.append((title, current))
+        else:
+            store_todo.append((url, filename, title))
+    return apt_todo, apt_skip, store_todo, store_skip
 
 
 def packages_availability_text():

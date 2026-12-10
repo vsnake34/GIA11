@@ -101,6 +101,14 @@ log "Манифест"
 sha256sum ./*.deb ./*.rpm ./*.so ./*.crt ./*.tar.gz 2>/dev/null > manifest.txt
 wc -l < manifest.txt | xargs printf '  файлов в манифесте: %s\n'
 
+log "Версии пакетов (чтобы утилита не ставила уже установленное)"
+: > versions.txt
+for file in ./*.deb; do
+    version=$(dpkg-deb -f "$file" Version 2>/dev/null || true)
+    [ -n "$version" ] && printf '%s %s\n' "$(basename "$file")" "$version" >> versions.txt
+done
+wc -l < versions.txt | xargs printf '  версий записано: %s\n'
+
 log "Проверка по HTTP"
 check_url() {
     if curl -fsS -o /dev/null "http://127.0.0.1/$PREFIX/$1"; then
