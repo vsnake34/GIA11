@@ -3081,6 +3081,46 @@ def gui_main():
                                                   "репозиториям", mirror_note),
                             refresh_mirror()))
 
+    def server_command():
+        setup = ("curl -fsSL https://raw.githubusercontent.com/vsnake34/GIA11/"
+                 "main/tools/make-mirror.sh | sudo bash")
+        check = setup + " -s -- --check"
+        window = tk.Toplevel(root)
+        window.title("Настройка сервера зеркала")
+        window.transient(root)
+        window.geometry("780x320")
+        frame = ttk.Frame(window, padding=12)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame,
+                  text="Выполните на сервере (Astra/Debian или WSL) одну строку. "
+                       "Скрипт сам поставит nginx и apt-mirror, скачает индексы, "
+                       "вылечит их при необходимости, настроит nginx, соберёт "
+                       "манифест и покажет отчёт «[ ok ] / [ !! ]».",
+                  wraplength=730, foreground="#444444",
+                  justify="left").pack(anchor="w")
+        box = tk.Text(frame, height=5, wrap="word", font=("Monospace", 9))
+        box.insert("end", "# полная настройка и лечение\n" + setup +
+                   "\n\n# только проверка, ничего не менять\n" + check)
+        box.pack(fill="x", pady=(8, 6))
+
+        def copy_setup():
+            window.clipboard_clear()
+            window.clipboard_append(setup)
+            note = ttk.Label(frame, text="Команда скопирована в буфер обмена",
+                             foreground="#1b6b1b")
+            note.pack(anchor="w")
+
+        ttk.Button(frame, text="Скопировать команду",
+                   command=copy_setup).pack(anchor="w", pady=(0, 8))
+        ttk.Label(frame,
+                  text="После этого на этой АРМ: впишите IP сервера выше → "
+                       "«Прописать ppe-mirror» → «apt → локальное зеркало» → "
+                       "«Обновить списки apt» → «Проверить».",
+                  wraplength=730, foreground="#444444",
+                  justify="left").pack(anchor="w")
+        ttk.Button(frame, text="Закрыть",
+                   command=window.destroy).pack(anchor="e", pady=(8, 0))
+
     def update_apt_lists():
         def work():
             result = privileged(["--apt-update"])
@@ -3151,6 +3191,8 @@ def gui_main():
                command=check_mirror).pack(side="left")
     ttk.Button(mirror_buttons, text="Обновить списки apt",
                command=update_apt_lists).pack(side="left", padx=6)
+    ttk.Button(mirror_buttons, text="Команда для сервера",
+               command=server_command).pack(side="left")
     ttk.Button(mirror_buttons, text="apt → локальное зеркало",
                command=use_local_apt).pack(side="left", padx=6)
     ttk.Button(mirror_buttons, text="apt → интернет",

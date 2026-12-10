@@ -148,21 +148,25 @@ PDF Arranger, qpdf) ставится обычным `apt-get install` из ре�
 
 ### Что на сервере
 
-Скрипт лежит **в репозитории**, в установленной утилите и в `.deb` его нет.
-Нужен сервер (Astra/Debian, root, есть интернет) и ~60 ГБ диска.
+Одна команда на сервере (Astra/Debian или WSL, root, есть интернет, ~60 ГБ):
 
 ```bash
-# если репозитория нет — достаточно одного файла
-curl -O https://raw.githubusercontent.com/vsnake34/GIA11/main/tools/make-mirror.sh
-chmod +x make-mirror.sh
-sudo ./make-mirror.sh
-
-# если репозиторий склонирован
-cd ~/GIA11 && git pull && chmod +x tools/make-mirror.sh && sudo ./tools/make-mirror.sh
+curl -fsSL https://raw.githubusercontent.com/vsnake34/GIA11/main/tools/make-mirror.sh | sudo bash
 ```
 
-Если `sudo` пишет `command not found` — либо вы не в каталоге репозитория, либо
-у файла нет бита выполнения: `chmod +x`, либо запустите `sudo sh make-mirror.sh`.
+Скрипт ничего не спрашивает и делает всё сам: ставит nginx и apt-mirror, качает
+индексы main/extended, **лечит отсутствующие или битые `dists`**, настраивает
+nginx на нужный `root`, собирает `manifest.txt` и `versions.txt`, проверяет всё
+по HTTP и печатает отчёт `[ ok ] / [ !! ]`. Если что-то не так — запустите
+только проверку, без изменений:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/vsnake34/GIA11/main/tools/make-mirror.sh | sudo bash -s -- --check
+```
+
+В утилите на АРМ та же команда доступна кнопкой: «Фикс» → «Локальный сервер» →
+**«Команда для сервера»** (с копированием в буфер). Из клона репозитория —
+`sudo tools/make-mirror.sh`.
 
 Скрипт ставит nginx и apt-mirror, качает **полное зеркало репозиториев
 Astra 1.8** (main + extended), складывает файлы магазина и драйверы в
