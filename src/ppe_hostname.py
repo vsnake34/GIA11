@@ -196,6 +196,97 @@ def _spawn(cmd, timeout=None, env=None):
 
 # ------------------------------------------------------------ локальное зеркало
 
+HOSTS_BEGIN = "# >>> АРМ ППЭ: локальное зеркало (создано утилитой)"
+HOSTS_END = "# <<< АРМ ППЭ: локальное зеркало"
+MIRROR_HOSTNAMES = ("ppe-mirror", "ppe-mirror.local")
+
+
+def read_hosts(hosts_path=None):
+    path = hosts_path or DEFAULT_HOSTS
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+    except OSError:
+        return ""
+
+
+def strip_mirror_hosts(content):
+    """Убрать прежние записи ppe-mirror и наш блок, не трогая остальные строки."""
+    result = []
+    inside = False
+    for line in content.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(HOSTS_BEGIN):
+            inside = True
+            continue
+        if inside:
+            if stripped.startswith(HOSTS_END):
+                inside = False
+            continue
+        if not stripped or stripped.startswith("#"):
+            result.append(line)
+            continue
+        parts = stripped.split()
+        names = parts[1:]
+        if any(name in MIRROR_HOSTNAMES for name in names):
+            kept = [name for name in names if name not in MIRROR_HOSTNAMES]
+            if kept:
+                result.append(parts[0] + "\t" + " ".join(kept))
+            continue
+        result.append(line)
+    return "\n".join(result)
+
+
+def mirror_host_entry(hosts_path=None):
+    """IP, прописанный для ppe-mirror в hosts (или пустая строка)."""
+    for line in read_hosts(hosts_path).splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        parts = stripped.split()
+        if len(parts) >= 2 and any(name in MIRROR_HOSTNAMES for name in parts[1:]):
+            return parts[0]
+    return ""
+
+
+def set_mirror_host(address, hosts_path=None):
+    """Прописать ppe-mirror → address в /etc/hosts (с резервной копией)."""
+    path = hosts_path or DEFAULT_HOSTS
+    address = (address or "").strip()
+    try:
+        ipaddress.ip_address(address)
+    except ValueError:
+        raise RuntimeError("«%s» не похоже на IP-адрес. Пример: 10.0.5.10" % address)
+    if os.path.exists(path):
+        try:
+            shutil.copy2(path, path + ".bak-ppe")
+        except OSError:
+            pass
+    base = strip_mirror_hosts(read_hosts(path)).rstrip("\n")
+    block = "%s\n%s\t%s\n%s\n" % (HOSTS_BEGIN, address,
+                                     " ".join(MIRROR_HOSTNAMES), HOSTS_END)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write((base + "\n" if base else "") + block)
+    os.chmod(path, 0o644)
+    return address
+
+
+def clear_mirror_host(hosts_path=None):
+    """Убрать запись ppe-mirror из /etc/hosts."""
+    path = hosts_path or DEFAULT_HOSTS
+    # читаем ДО открытия на запись: open(..., "w") обнуляет файл
+    content = strip_mirror_hosts(read_hosts(path)).rstrip("\n")
+    if os.path.exists(path):
+        try:
+            shutil.copy2(path, path + ".bak-ppe")
+        except OSError:
+            pass
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(content + "\n")
+    os.chmod(path, 0o644)
+    return True
+
+
 def load_settings():
     """Настройки зеркала: /etc/ppe-hostname.conf, ~/.config/… и переменные окружения."""
     values = {
@@ -342,6 +433,8 @@ def mirror_status(probe=False):
         "порядок источников: " + ", ".join(source_order(settings["sources"])),
         "локальный сервер: " + (", ".join(bases) if bases else "не найден"),
         "имя в сети: " + (host or "не резолвится (%s)" % settings["mirror_hosts"]),
+        "hosts: " + ("ppe-mirror → " + mirror_host_entry()
+                     if mirror_host_entry() else "запись ppe-mirror не настроена"),
         "интернет: " + settings["internet_base"],
         "apt-репозиторий: " + (apt[0] if apt else "не настроен"),
         "apt сейчас: " + ("локальное зеркало (%s)" % LOCAL_APT_PATH if active
@@ -1395,6 +1488,13 @@ def helper_main(argv):
                 user = "k1"
             path = install_polkit_rule(user)
             print("OK\t" + path)
+            return 0
+        if action == "--mirror-host":
+            print("OK\t" + set_mirror_host(payload))
+            return 0
+        if action == "--mirror-host-off":
+            clear_mirror_host()
+            print("OK\tremoved")
             return 0
         if action == "--apt-update":
             print("OK\t" + apt_update_tail())
@@ -2718,6 +2818,38 @@ def gui_main():
 
         run_in_thread("Обновление списков apt…", work, done)
 
+    hosts_row = ttk.Frame(mirror_frame)
+    hosts_row.pack(fill="x", pady=(6, 0))
+    ttk.Label(hosts_row,
+              text="IP сервера в локальной сети:").pack(side="left")
+    hosts_entry = ttk.Entry(hosts_row, width=17, font=("Monospace", 9))
+    hosts_entry.pack(side="left", padx=6)
+    known_host = mirror_host_entry()
+    if known_host:
+        hosts_entry.insert(0, known_host)
+
+    def write_hosts():
+        run_in_thread(
+            "Запись ppe-mirror в /etc/hosts…",
+            lambda: privileged(["--mirror-host", hosts_entry.get().strip()]),
+            lambda result: (handle_result(result,
+                                          "ppe-mirror прописан в /etc/hosts",
+                                          mirror_note),
+                            refresh_mirror()))
+
+    def remove_hosts():
+        run_in_thread(
+            "Удаление записи ppe-mirror из /etc/hosts…",
+            lambda: privileged(["--mirror-host-off"]),
+            lambda result: (handle_result(result, "Запись ppe-mirror удалена",
+                                          mirror_note),
+                            refresh_mirror()))
+
+    ttk.Button(hosts_row, text="Прописать ppe-mirror",
+               command=write_hosts).pack(side="left")
+    ttk.Button(hosts_row, text="Убрать",
+               command=remove_hosts).pack(side="left", padx=6)
+
     mirror_buttons = ttk.Frame(mirror_frame)
     mirror_buttons.pack(fill="x", pady=(6, 0))
     ttk.Button(mirror_buttons, text="Проверить",
@@ -3947,6 +4079,7 @@ def main():
                             "--touchpad-persist", "--apt-online", "--fix-dpkg", "--fix-repos",
                             "--fix-polkit", "--fix-timepolkit", "--fix-token", "--install-rutoken", "--install-archive", "--install-csp-archive",
                             "--set-local-apt", "--unset-local-apt", "--apt-update",
+                            "--mirror-host", "--mirror-host-off",
                             "--wifi-connect",
                             "--env-proxy", "--env-proxy-off", "--cert-system",
                             "--nss-tools"):
