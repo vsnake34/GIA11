@@ -188,15 +188,22 @@ if [ "$MODE" != "check" ]; then
     else
         bad "нет каталога $ROOT/astra/stable (зеркало не скачано?)"
     fi
-    cat > /etc/nginx/sites-available/ppe-mirror <<EOF
+    write_nginx_conf() {
+        cat > /etc/nginx/sites-available/ppe-mirror <<EOF
 server {
-    listen 80;
+    listen 80 $1;
     server_name $HOSTNAME_NAME $HOSTNAME_NAME.local _;
     root $SERVE_ROOT;
     autoindex on;
     location / { try_files \$uri \$uri/ =404; }
 }
 EOF
+    }
+    write_nginx_conf default_server
+    if ! nginx -t >/dev/null 2>&1; then
+        info "конфликт default_server — пишу без него"
+        write_nginx_conf ""
+    fi
     ln -sfn /etc/nginx/sites-available/ppe-mirror /etc/nginx/sites-enabled/ppe-mirror
     rm -f /etc/nginx/sites-enabled/default
     if nginx -t >/dev/null 2>&1; then
@@ -214,16 +221,43 @@ EOF
     fi
 fi
 
+diagnose_nginx() {
+    info "действующий конфиг nginx (listen / server_name / root):"
+    nginx -T 2>/dev/null | grep -nE "listen |server_name |root " | head -20 \
+        | sed 's/^/          /'
+    info "последние строки /var/log/nginx/error.log:"
+    tail -n 5 /var/log/nginx/error.log 2>/dev/null | sed 's/^/          /'
+    info "проверьте файл: ls -la $ROOT/files/manifest.txt"
+}
+
+HTTP_FAILED=0
 check_url() {
     if curl -fsS --max-time 10 -o /dev/null "http://127.0.0.1/$PREFIX/$1"; then
         ok "/$PREFIX/$1"
     else
         bad "/$PREFIX/$1 не отдаётся"
+        HTTP_FAILED=1
     fi
 }
-check_url "files/manifest.txt"
-check_url "astra/stable/1.8_x86-64/repository-main/dists/1.8_x86-64/Release"
-check_url "astra/stable/1.8_x86-64/repository-extended/dists/1.8_x86-64/Release"
+run_checks() {
+    check_url "files/manifest.txt"
+    check_url "astra/stable/1.8_x86-64/repository-main/dists/1.8_x86-64/Release"
+    check_url "astra/stable/1.8_x86-64/repository-extended/dists/1.8_x86-64/Release"
+}
+
+run_checks
+if [ "$HTTP_FAILED" = "1" ] && [ "$MODE" != "check" ]; then
+    info "перезапускаю nginx целиком и проверяю снова"
+    nginx -s quit >/dev/null 2>&1 || true
+    sleep 1
+    systemctl restart nginx >/dev/null 2>&1 || nginx >/dev/null 2>&1 || true
+    sleep 1
+    HTTP_FAILED=0
+    run_checks
+fi
+if [ "$HTTP_FAILED" = "1" ]; then
+    diagnose_nginx
+fi
 
 # ------------------------------------------------------------ 6. итог
 printf '\n================ ИТОГ ================\n'
