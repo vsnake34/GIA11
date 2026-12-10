@@ -443,6 +443,9 @@ def mirror_status(probe=False):
         "apt-репозиторий: " + (apt[0] if apt else "не настроен"),
         "apt сейчас: " + ("локальное зеркало (%s)" % LOCAL_APT_PATH if active
                           else "интернет-репозитории (локальный файл не создан)"),
+        "интернет-репозитории: " +
+        ("отключены, работаем от зеркала"
+         if os.path.exists(APT_SOURCES_BACKUP) else "включены"),
     ]
     if probe:
         if not bases:
@@ -509,6 +512,57 @@ def mirror_status(probe=False):
     return "\n".join(lines)
 
 
+APT_SOURCES_BACKUP = "/etc/apt/sources.list.bak-mirror"
+
+
+def _disable_internet_sources(path=None):
+    """Закомментировать интернет-репозитории Astra, пока работаем от зеркала.
+
+    Иначе apt при равном приоритете берёт первый источник — интернет, — и в
+    офлайн-сети висит на таймаутах, так и не скачав пакет с зеркала.
+    """
+    path = path or APT_SOURCES
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return False
+    changed = False
+    result = []
+    for line in lines:
+        stripped = line.strip()
+        if (stripped.startswith("deb ")
+                and "download.astralinux.ru" in stripped):
+            result.append("# " + line +
+                          "   # отключено АРМ ППЭ: работаем от локального зеркала")
+            changed = True
+        else:
+            result.append(line)
+    if not changed:
+        return False
+    try:
+        if not os.path.exists(APT_SOURCES_BACKUP):
+            shutil.copy2(path, APT_SOURCES_BACKUP)
+    except OSError:
+        pass
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(result) + "\n")
+    return True
+
+
+def _restore_internet_sources(path=None):
+    """Вернуть интернет-репозитории, если мы их отключали."""
+    path = path or APT_SOURCES
+    if not os.path.exists(APT_SOURCES_BACKUP):
+        return False
+    try:
+        shutil.copy2(APT_SOURCES_BACKUP, path)
+        os.unlink(APT_SOURCES_BACKUP)
+    except OSError:
+        return False
+    return True
+
+
 def apt_update_tail(limit=1500):
     """apt-get update и его вывод — чтобы видеть, что мешает зеркалу."""
     result = run(["apt-get", "update", "-y"],
@@ -531,6 +585,7 @@ def write_local_apt_repo():
         handle.write("# Создано АРМ ППЭ: локальное зеркало Astra\n")
         handle.write("\n".join(lines) + "\n")
     os.chmod(LOCAL_APT_PATH, 0o644)
+    _disable_internet_sources()
     result = run(["apt-get", "update", "-y"],
                  env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"),
                  timeout=APT_TIMEOUT)
@@ -548,6 +603,7 @@ def write_local_apt_repo():
 
 def remove_local_apt_repo():
     """Вернуть apt к репозиториям из интернета."""
+    _restore_internet_sources()
     if os.path.exists(LOCAL_APT_PATH):
         os.unlink(LOCAL_APT_PATH)
     run(["apt-get", "update", "-y"],

@@ -45,6 +45,7 @@ cat > /etc/apt/mirror.list <<EOF
 set base_path    $MIRROR
 set nthreads     20
 set _tilde       0
+set run_postmirror 0
 ############# end config ##############
 
 deb [trusted=yes] $ASTRA_URL/repository-main 1.8_x86-64 main contrib non-free non-free-firmware
