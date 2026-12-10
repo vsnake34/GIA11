@@ -208,6 +208,31 @@ repo = deb [trusted=yes] http://10.0.5.10/ppe/astra/stable/1.8_x86-64/repository
 
 Переменные окружения для отладки: `PPE_MIRROR`, `PPE_INTERNET`, `PPE_SOURCES`.
 
+### Сервер на Windows + WSL
+
+Если nginx стоит в WSL, из локальной сети его не видно — нужен проброс порта на
+Windows. Типичная ошибка — «петля»:
+
+```powershell
+# ТАК НЕЛЬЗЯ: 0.0.0.0:80 → 127.0.0.1:80 — это тот же самый порт, проброс сам в себя
+netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=80 connectaddress=127.0.0.1 connectport=80
+```
+
+Правильно — на IP WSL-машины (он меняется после перезапуска WSL):
+
+```powershell
+$wslIp = (wsl -d Debian hostname -I).Split()[0]
+netsh interface portproxy delete v4tov4 listenaddress=0.0.0.0 listenport=80 2>$null
+netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=80 connectaddress=$wslIp connectport=80
+New-NetFirewallRule -DisplayName "ppe-mirror 80" -Direction Inbound -Protocol TCP -LocalPort 80 -Action Allow
+curl.exe -I http://localhost/ppe/files/manifest.txt      # проверка на сервере
+```
+
+Стабильнее — «зеркальная» сеть WSL (Windows 11 22H2+): в `%UserProfile%\.wslconfig`
+`[wsl2]` + `networkingMode=mirrored`, затем `wsl --shutdown`. Тогда проброс не нужен.
+
+Ещё вариант без NAT вообще — отдавать дерево с Windows: `caddy file-server --listen :80 --root C:\ppe`.
+
 ### Обновление зеркала
 
 - файлы: повторно запустить `tools/make-mirror.sh` — уже скачанное
