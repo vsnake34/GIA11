@@ -437,11 +437,15 @@ def write_local_apt_repo():
     result = run(["apt-get", "update", "-y"],
                  env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"),
                  timeout=APT_TIMEOUT)
-    if result.returncode != 0:
-        output = ((result.stdout or "") + (result.stderr or "")).strip()
-        raise RuntimeError("apt-get update с локальным зеркалом не удался "
-                           "(файл %s оставлен для проверки):\n%s"
-                           % (LOCAL_APT_PATH, output[-800:]))
+    output = ((result.stdout or "") + (result.stderr or "")).strip()
+    if result.returncode != 0 or "ppe-mirror" in output and (
+            "Не удалось получить" in output or "Ошб:" in output
+            or "Err:" in output):
+        raise RuntimeError("apt-get update не смог прочитать локальное зеркало "
+                           "(файл %s оставлен для проверки).\n"
+                           "Проверьте, что сервер доступен по HTTP с этой машины "
+                           "и что nginx отдаёт /ppe/…\n\n%s"
+                           % (LOCAL_APT_PATH, output[-900:]))
     return LOCAL_APT_PATH
 
 
@@ -2600,9 +2604,16 @@ def gui_main():
             mirror_info.delete("1.0", "end")
             mirror_info.insert("end", "apt-get update:\n" + (body or "нет вывода"))
             mirror_info.configure(state="disabled")
-            if code == 0:
+            problems = [mark for mark in ("W:", "E:", "Ошб:", "Err:",
+                                          "Не удалось получить")
+                        if mark in body]
+            if code == 0 and not problems:
                 mirror_note.configure(text="Списки apt обновлены",
                                       foreground="#1b6b1b")
+            elif code == 0:
+                mirror_note.configure(text="Списки обновлены с ошибками "
+                                           "(см. вывод выше)",
+                                      foreground="#8a6d00")
             elif code in (126, 127):
                 mirror_note.configure(text="Ввод пароля отменён",
                                       foreground="#8a6d00")
