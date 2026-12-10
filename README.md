@@ -221,7 +221,8 @@ netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=80 connect
 Правильно — на IP WSL-машины (он меняется после перезапуска WSL):
 
 ```powershell
-$wslIp = (wsl -d Debian hostname -I).Split()[0]
+# одной строкой: hostname -I отдаёт IP с пробелом, поэтому Trim()
+$wslIp = (wsl -d Debian hostname -I | Out-String).Trim().Split()[0]
 netsh interface portproxy delete v4tov4 listenaddress=0.0.0.0 listenport=80 2>$null
 netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=80 connectaddress=$wslIp connectport=80
 New-NetFirewallRule -DisplayName "ppe-mirror 80" -Direction Inbound -Protocol TCP -LocalPort 80 -Action Allow
